@@ -31,7 +31,8 @@ def log_error(message):
 
 # 从环境变量读取配置
 IPTVhost = os.getenv('IPTV_SERVER', '')
-logo_path = os.getenv('LOGO_PATH', r'/app/output/lighttpd/root/logo/')
+# 兼容旧配置里 lighttps 的拼写错误
+logo_path = os.getenv('LOGO_PATH', r'/app/output/lighttpd/root/logo/').replace('/lighttps/', '/lighttpd/')
 
 # 鉴权参数
 USER_ID = os.getenv('USER_ID', '')

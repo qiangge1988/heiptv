@@ -6,6 +6,11 @@ import gzip
 import os
 import shutil
 import logging
+import html
+import string
+import tempfile
+from collections import Counter
+from contextlib import contextmanager
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -41,7 +46,8 @@ class Config:
     NetServer = os.getenv('NET_SERVER', '')
 
     # 文件路径配置
-    web_path = os.getenv('WEB_PATH', r'/app/output/lighttpd/root/')
+    # 兼容旧配置里 lighttps 的拼写错误
+    web_path = os.getenv('WEB_PATH', r'/app/output/lighttpd/root/').replace('/lighttps/', '/lighttpd/')
     playlist = 'PL.xml'
     playlistgz = 'PL.xml.gz'
 
@@ -65,6 +71,233 @@ class Config:
     USER_TOKEN_SERVICE = os.getenv('USER_TOKEN_SERVICE', '')
     TEMP_KEY = os.getenv('TEMP_KEY', '')
     STB_ID_SHORT = os.getenv('STB_ID_SHORT', '')
+
+# Web 首页模板。页面在每次更新任务完成后重建，所有资源内联，不依赖外网。
+INDEX_TEMPLATE = string.Template("""<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>河北联通 IPTV · 播放列表</title>
+<style>
+:root {
+  --paper: #f2f4f5;
+  --surface: #ffffff;
+  --ink: #17232d;
+  --muted: #5b6b77;
+  --line: #dbe2e6;
+  --signal: #d9482f;
+  --teal: #2f8f6b;
+  --blue: #2f6f9f;
+  --amber: #b7791f;
+  --violet: #7b5aa6;
+  --mono: "SFMono-Regular", "Cascadia Code", "Roboto Mono", Consolas, "Liberation Mono", monospace;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  font-size: 15px;
+  line-height: 1.7;
+}
+a { color: inherit; }
+button, a { -webkit-tap-highlight-color: transparent; }
+button { font: inherit; }
+
+.signal { display: grid; grid-template-columns: repeat(7, 1fr); height: 6px; }
+.signal span:nth-child(1) { background: #c9c9c9; }
+.signal span:nth-child(2) { background: #d6c04a; }
+.signal span:nth-child(3) { background: #4f9d9a; }
+.signal span:nth-child(4) { background: #4f9d69; }
+.signal span:nth-child(5) { background: #7b5aa6; }
+.signal span:nth-child(6) { background: #c65a4b; }
+.signal span:nth-child(7) { background: #2f6f9f; }
+
+.wrap { width: min(1080px, calc(100% - 40px)); margin: 0 auto; }
+.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; padding: 22px 0 0; }
+.brand { display: flex; align-items: baseline; gap: 10px; font-weight: 700; letter-spacing: .04em; }
+.brand .word { font-size: 15px; }
+.brand .cn { font-size: 12px; font-weight: 500; color: var(--muted); letter-spacing: .08em; }
+.status { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.status i { width: 7px; height: 7px; border-radius: 50%; background: var(--teal); box-shadow: 0 0 0 3px rgba(47, 143, 107, .14); }
+
+.hero { padding: 54px 0 36px; border-bottom: 1px solid var(--line); }
+h1 { margin: 0; font-size: clamp(28px, 5vw, 50px); line-height: 1.18; letter-spacing: -.035em; font-weight: 700; max-width: 17em; }
+.mobile-only { display: none; }
+.lede { margin: 16px 0 0; max-width: 46em; color: var(--muted); }
+.figures { display: flex; flex-wrap: wrap; gap: 8px 26px; margin: 28px 0 0; padding: 0; list-style: none; }
+.figures li { display: flex; align-items: baseline; gap: 7px; font-size: 13px; color: var(--muted); }
+.figures b { color: var(--ink); font-family: var(--mono); font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+section { padding: 38px 0 0; }
+.section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+h2 { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: .02em; }
+.section-note { color: var(--muted); font-size: 12px; }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 220px;
+  padding: 20px 20px 18px 22px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+}
+.card::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 4px; background: var(--tone, var(--teal)); }
+.tone-teal { --tone: var(--teal); }
+.tone-blue { --tone: var(--blue); }
+.tone-amber { --tone: var(--amber); }
+.tone-red { --tone: var(--signal); }
+.tone-violet { --tone: var(--violet); }
+.tone-slate { --tone: #5b6b77; }
+.card-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.badge { font-size: 11px; font-weight: 600; letter-spacing: .08em; color: var(--tone); border: 1px solid currentColor; border-radius: 2px; padding: 1px 6px; }
+.size { color: var(--muted); font-size: 12px; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.card h3 { margin: 18px 0 4px; font-size: 21px; line-height: 1.3; letter-spacing: -.01em; }
+.card p { margin: 0; color: var(--muted); font-size: 13px; }
+.filename { display: inline-block; margin: 14px 0 2px; color: var(--ink); font-family: var(--mono); font-size: 12px; }
+.stamp { margin: 0; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.actions { display: flex; gap: 8px; margin-top: auto; padding-top: 18px; }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 34px; padding: 0 13px;
+  border: 1px solid var(--line); border-radius: 2px;
+  background: transparent; color: var(--ink);
+  font-size: 12px; font-weight: 600; text-decoration: none;
+  cursor: pointer;
+  transition: border-color .15s ease, background-color .15s ease, color .15s ease;
+}
+.btn:hover { border-color: var(--ink); }
+.btn:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.btn.primary { background: var(--ink); border-color: var(--ink); color: #fff; }
+.btn.primary:hover { background: #2b3b48; border-color: #2b3b48; }
+.btn.primary.copied { background: var(--teal); border-color: var(--teal); }
+.epg {
+  display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 18px;
+  padding: 22px; background: var(--surface); border: 1px solid var(--line); border-radius: 3px;
+  border-left: 4px solid var(--signal);
+}
+.epg h3 { margin: 0; font-size: 18px; }
+.epg p { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
+.epg .file-meta { font-family: var(--mono); font-size: 12px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.epg .actions { margin: 0; padding: 0; }
+.groups { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip {
+  display: inline-flex; align-items: baseline; gap: 8px;
+  padding: 5px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 2px;
+  font-size: 12px; color: var(--muted);
+}
+.chip b { color: var(--ink); font-family: var(--mono); font-size: 13px; font-weight: 600; }
+.chip.empty { color: var(--muted); }
+footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 20px; margin-top: 44px; padding: 20px 0 34px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+footer a { text-decoration-color: var(--line); text-underline-offset: 3px; }
+.vh { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+@media (max-width: 720px) {
+  .wrap { width: min(100% - 28px, 560px); }
+  .top { padding-top: 16px; }
+  .hero { padding: 38px 0 28px; }
+  .grid { grid-template-columns: 1fr; }
+  .card { min-height: 0; }
+  .epg { grid-template-columns: 1fr; gap: 12px; }
+  .epg .file-meta { text-align: left; }
+  .section-head { align-items: flex-start; flex-direction: column; gap: 4px; }
+  .mobile-only { display: inline; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}
+</style>
+</head>
+<body>
+<div class="signal" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+<div class="wrap">
+  <header class="top">
+    <div class="brand"><span class="word">HEIPTV</span><span class="cn">河北联通 IPTV</span></div>
+    <div class="status"><i aria-hidden="true"></i>更新于 $updated</div>
+  </header>
+
+  <section class="hero">
+    <h1>直播、回看和节目单，<br class="mobile-only">从这里取。</h1>
+    <p class="lede">页面在每次更新任务完成后自动重建，下面的链接始终指向最新生成的文件。把 M3U 地址添加到播放器即可使用。</p>
+    <ul class="figures">
+      <li><b>$channel_count</b> 个频道</li>
+      <li><b>$program_count</b> 条节目</li>
+      <li><b>$group_count</b> 个分组</li>
+    </ul>
+  </section>
+
+  <section>
+    <div class="section-head"><h2>播放列表</h2><span class="section-note">按使用场景选择</span></div>
+    <div class="grid">
+      $playlist_cards
+    </div>
+  </section>
+
+  <section>
+    <div class="section-head"><h2>节目单</h2></div>
+    $epg_card
+  </section>
+
+  <section>
+    <div class="section-head"><h2>频道分布</h2><span class="section-note">共 $channel_count 个频道</span></div>
+    <div class="groups">$group_chips</div>
+  </section>
+
+  <footer>
+    <span>定时任务自动更新（默认 01:00 / 13:00），页面生成于 $updated</span>
+    <span><a href="logo/">频道 Logo 目录</a></span>
+  </footer>
+</div>
+<p class="vh" id="copy-status" aria-live="polite"></p>
+<script>
+(function () {
+  var status = document.getElementById('copy-status');
+  function fallbackCopy(value) {
+    var area = document.createElement('textarea');
+    area.value = value;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    try { document.execCommand('copy'); } finally { area.remove(); }
+  }
+  function copyText(value, button) {
+    var absolute = new URL(value, window.location.href).href;
+    var done = function () {
+      var original = button.textContent;
+      button.textContent = '已复制';
+      button.classList.add('copied');
+      if (status) { status.textContent = '链接已复制：' + absolute; }
+      window.setTimeout(function () {
+        button.textContent = original;
+        button.classList.remove('copied');
+      }, 1600);
+    };
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(absolute).then(done, function () { fallbackCopy(absolute); done(); });
+    } else {
+      fallbackCopy(absolute);
+      done();
+    }
+  }
+  document.querySelectorAll('[data-copy]').forEach(function (button) {
+    button.addEventListener('click', function () {
+      copyText(button.getAttribute('data-copy'), button);
+    });
+  });
+})();
+</script>
+</body>
+</html>
+""")
 
 class IPTVService:
     """IPTV服务类，封装核心业务逻辑"""
@@ -98,23 +331,47 @@ class IPTVService:
             return True  # 检查失败时继续执行
 
     def cleanup_temp_files(self):
-        """清理临时M3U文件"""
+        """清理上次异常退出留下的临时文件，不影响正在使用的旧文件。"""
         try:
-            temp_files = [
-                os.path.join(self.config.web_path, self.config.LanReplay_name),
-                os.path.join(self.config.web_path, self.config.LanLive_name),
-                os.path.join(self.config.web_path, self.config.iptv_name),
-                os.path.join(self.config.web_path, self.config.NetLive_name),
-                os.path.join(self.config.web_path, self.config.NetReplay_name)
-            ]
+            if not os.path.isdir(self.config.web_path):
+                return
 
-            for file_path in temp_files:
-                if os.path.exists(file_path):
-                    os.remove(file_path)
-                    logging.info(f"已清理临时文件: {file_path}")
+            for name in os.listdir(self.config.web_path):
+                if name.startswith('.') and name.endswith('.tmp'):
+                    file_path = os.path.join(self.config.web_path, name)
+                    if os.path.isfile(file_path):
+                        os.remove(file_path)
+                        logging.info(f"已清理临时文件: {file_path}")
 
         except Exception as e:
             logging.error(f"清理临时文件失败: {e}")
+
+    @contextmanager
+    def _atomic_open(self, filepath, mode='w', encoding='utf-8'):
+        """在目标目录写临时文件，成功后原子替换，避免客户端读到半截文件。"""
+        directory = os.path.dirname(filepath) or '.'
+        os.makedirs(directory, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(
+            prefix=f".{os.path.basename(filepath)}.",
+            suffix=".tmp",
+            dir=directory,
+        )
+
+        try:
+            if 'b' in mode:
+                file_obj = os.fdopen(fd, mode)
+            else:
+                file_obj = os.fdopen(fd, mode, encoding=encoding)
+            with file_obj:
+                yield file_obj
+            os.chmod(tmp_path, 0o644)
+            os.replace(tmp_path, filepath)
+        except Exception:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
 
     def authenticate(self):
         """进行鉴权并返回有效的会话"""
@@ -476,6 +733,9 @@ class IPTVService:
         self.generate_playlist(playlistdata)
         self.generate_playlistgz()
 
+        # 生成 Web 首页
+        self.generate_index(channeldata, playlistdata)
+
     # M3U文件生成方法
     def generate_LanLivem3u(self, channeldata):
         """生成内网直播M3U文件"""
@@ -503,7 +763,7 @@ class IPTVService:
         epg_url = f'http://{self.config.LanServer}:{self.config.WebPort}/{self.config.playlistgz}'
 
         try:
-            with open(file_path, 'w', encoding='utf-8') as f:
+            with self._atomic_open(file_path) as f:
                 f.write(f'#EXTM3U name="河北联通IPTV" x-tvg-url="{epg_url}"\n')
                 for _, _, channelname, userchannelID, group_title, _, igmpurl in channeldata:
                     if igmpurl:
@@ -521,7 +781,7 @@ class IPTVService:
         epg_url = f'http://{self.config.NetServer}:{self.config.WebPort}/{self.config.playlistgz}'
 
         try:
-            with open(file_path, 'w', encoding='utf-8') as f:
+            with self._atomic_open(file_path) as f:
                 f.write(f'#EXTM3U name="河北联通IPTV" x-tvg-url="{epg_url}"\n')
                 for _, _, channelname, userchannelID, group_title, _, igmpurl in channeldata:
                     if igmpurl:
@@ -539,7 +799,7 @@ class IPTVService:
         epg_url = f'http://{self.config.NetServer}:{self.config.WebPort}/{self.config.playlistgz}'
 
         try:
-            with open(file_path, 'w', encoding='utf-8') as f:
+            with self._atomic_open(file_path) as f:
                 f.write(f'#EXTM3U name="河北联通IPTV" x-tvg-url="{epg_url}" catchup="append" catchup-source="?playseek=${{(b)yyyyMMddHHmmss}}-${{(e)yyyyMMddHHmmss}}"\n')
                 for _, _, channelname, userchannelID, group_title, rtspurl, _ in channeldata:
                     channellogo = f"http://{self.config.NetServer}:{self.config.WebPort}/logo/{userchannelID}.png"
@@ -565,7 +825,7 @@ class IPTVService:
         file_path = os.path.join(self.config.web_path, self.config.playlist)
 
         try:
-            with open(file_path, 'w', encoding='utf-8') as f:
+            with self._atomic_open(file_path) as f:
                 f.write('<?xml version="1.0" encoding="UTF-8"?>\n')
                 f.write('<tv info-name="河北联通" info-url="">\n')
 
@@ -611,19 +871,175 @@ class IPTVService:
             with open(src_path, 'r', encoding='utf-8') as f_in:
                 data = f_in.read()
 
-            with gzip.open(dest_path, "wb") as f_out:
-                f_out.write(data.encode('utf-8'))
+            with self._atomic_open(dest_path, mode='wb') as f_out:
+                with gzip.GzipFile(fileobj=f_out, mode='wb') as f_gz:
+                    f_gz.write(data.encode('utf-8'))
 
             logging.info(f'压缩节目单文件已生成：{dest_path}')
 
         except Exception as e:
             logging.error(f"压缩文件失败: {e}")
 
+    def generate_index(self, channeldata, playlistdata):
+        """生成 Web 首页，汇总播放列表、节目单和频道统计。"""
+        file_path = os.path.join(self.config.web_path, 'index.html')
+        groups = Counter(channel[4] for channel in channeldata if len(channel) > 4)
+
+        program_count = 0
+        for item in playlistdata:
+            if len(item) < 4:
+                continue
+            for day in item[3] or []:
+                program_count += len(day)
+
+        cards = [
+            self._render_playlist_card(
+                '内网直播', '组播转单播，适合家里局域网播放。',
+                self.config.LanLive_name, '内网', 'teal'
+            ),
+            self._render_playlist_card(
+                '内网回看', '支持回看过去几天的节目。',
+                self.config.LanReplay_name, '内网', 'blue'
+            ),
+            self._render_playlist_card(
+                '外网直播', '通过公网域名访问，需要端口映射。',
+                self.config.NetLive_name, '外网', 'amber'
+            ),
+            self._render_playlist_card(
+                '外网回看', '公网环境下的回看地址。',
+                self.config.NetReplay_name, '外网', 'red'
+            ),
+            self._render_playlist_card(
+                '组播源', '原始 IGMP 地址，路由器需支持组播。',
+                self.config.iptv_name, '原始源', 'violet'
+            ),
+            self._render_resource_card(
+                '频道 Logo', '频道图标目录，M3U 与节目单中引用。',
+                'logo/', '资源', 'slate'
+            ),
+        ]
+
+        group_chips = ''.join(
+            f'<span class="chip">{html.escape(name)}<b>{count}</b></span>'
+            for name, count in groups.most_common()
+        ) or '<span class="chip empty">暂无频道数据</span>'
+
+        epg_meta = self._file_meta(self.config.playlistgz)
+        epg_card = (
+            '<div class="epg">'
+            '<div><h3>XMLTV 节目单</h3>'
+            '<p>把下面的地址填到播放器的 EPG 设置里，节目单会自动解压。</p></div>'
+            f'<div class="file-meta">PL.xml.gz<br>{epg_meta["size"]} · {epg_meta["stamp"]}</div>'
+            '<div class="actions">'
+            '<button type="button" class="btn primary" data-copy="PL.xml.gz">复制链接</button>'
+            '<a class="btn" href="PL.xml.gz">下载</a>'
+            '</div></div>'
+        )
+
+        page = INDEX_TEMPLATE.substitute(
+            updated=datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+            channel_count=len(channeldata),
+            program_count=program_count,
+            group_count=len(groups),
+            playlist_cards='\n'.join(cards),
+            epg_card=epg_card,
+            group_chips=group_chips,
+        )
+
+        try:
+            with self._atomic_open(file_path) as f:
+                f.write(page)
+            logging.info(f'Web 首页已生成：{file_path}')
+        except Exception as e:
+            logging.error(f'生成 Web 首页失败: {e}')
+
+    @staticmethod
+    def _format_size(size):
+        """把字节数格式化为易读大小。"""
+        if size < 1024:
+            return f'{size} B'
+        for unit in ('KB', 'MB', 'GB'):
+            size /= 1024
+            if size < 1024 or unit == 'GB':
+                return f'{size:.1f} {unit}'
+        return f'{size:.1f} GB'
+
+    def _file_meta(self, filename):
+        """读取输出文件的大小和更新时间。"""
+        file_path = os.path.join(self.config.web_path, filename)
+        try:
+            stat = os.stat(file_path)
+        except OSError:
+            return {'size': '待生成', 'stamp': '尚未生成'}
+
+        return {
+            'size': self._format_size(stat.st_size),
+            'stamp': '更新于 ' + datetime.datetime.fromtimestamp(stat.st_mtime).strftime('%m-%d %H:%M'),
+        }
+
+    def _dir_meta(self, dirname, suffix='.png'):
+        """统计资源目录中的文件数量和最近更新时间。"""
+        dir_path = os.path.join(self.config.web_path, dirname)
+        try:
+            entries = [
+                entry for entry in os.scandir(dir_path)
+                if entry.is_file() and entry.name.lower().endswith(suffix)
+            ]
+        except OSError:
+            return {'size': '待生成', 'stamp': '尚未生成'}
+
+        if not entries:
+            return {'size': '空目录', 'stamp': '尚无文件'}
+
+        try:
+            latest = max(entry.stat().st_mtime for entry in entries)
+            stamp = '更新于 ' + datetime.datetime.fromtimestamp(latest).strftime('%m-%d %H:%M')
+        except OSError:
+            stamp = ''
+
+        return {'size': f'{len(entries)} 个文件', 'stamp': stamp}
+
+    def _render_playlist_card(self, title, description, filename, badge, tone):
+        """生成单个播放列表卡片。"""
+        meta = self._file_meta(filename)
+        filename_html = html.escape(filename)
+        return (
+            f'<article class="card tone-{tone}">'
+            f'<div class="card-top"><span class="badge">{html.escape(badge)}</span>'
+            f'<span class="size">{meta["size"]}</span></div>'
+            f'<h3>{html.escape(title)}</h3>'
+            f'<p>{html.escape(description)}</p>'
+            f'<code class="filename">{filename_html}</code>'
+            f'<p class="stamp">{meta["stamp"]}</p>'
+            '<div class="actions">'
+            f'<button type="button" class="btn primary" data-copy="{filename_html}">复制链接</button>'
+            f'<a class="btn" href="{filename_html}">打开</a>'
+            '</div></article>'
+        )
+
+    def _render_resource_card(self, title, description, href, badge, tone):
+        """生成资源目录卡片。"""
+        meta = self._dir_meta(href.rstrip('/'))
+        href_html = html.escape(href)
+        stamp = f'<p class="stamp">{meta["stamp"]}</p>' if meta['stamp'] else ''
+        return (
+            f'<article class="card tone-{tone}">'
+            f'<div class="card-top"><span class="badge">{html.escape(badge)}</span>'
+            f'<span class="size">{meta["size"]}</span></div>'
+            f'<h3>{html.escape(title)}</h3>'
+            f'<p>{html.escape(description)}</p>'
+            f'<code class="filename">{href_html}</code>'
+            f'{stamp}'
+            '<div class="actions">'
+            f'<a class="btn primary" href="{href_html}">打开目录</a>'
+            '</div></article>'
+        )
+
     # 内部辅助方法
     def _write_m3u_file(self, filepath, content_generator, description):
         """写入M3U文件的通用方法"""
         try:
-            with open(filepath, 'w', encoding='utf-8') as f:
+            with self._atomic_open(filepath) as f:
                 for line in content_generator:
                     f.write(line)
             logging.info(f'{description} M3U文件已生成：{filepath}')
@@ -661,7 +1077,10 @@ def main():
         config = Config()
         iptv_service = IPTVService(config)
 
-        # 清理临时文件
+        # 确保输出目录存在
+        os.makedirs(config.web_path, exist_ok=True)
+
+        # 清理上次异常退出留下的临时文件
         iptv_service.cleanup_temp_files()
 
         # 检查磁盘空间
@@ -697,6 +1116,7 @@ def main():
         logging.info(f"  - 内网直播: {os.path.join(config.web_path, config.LanLive_name)}")
         logging.info(f"  - 外网直播: {os.path.join(config.web_path, config.NetLive_name)}")
         logging.info(f"  - 外网回看: {os.path.join(config.web_path, config.NetReplay_name)}")
+        logging.info(f"  - Web 首页: {os.path.join(config.web_path, 'index.html')}")
 
     except Exception as e:
         logging.error(f"程序执行出错: {e}")

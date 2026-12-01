@@ -9,6 +9,7 @@ Docker 化的 IPTV 工具集，包含频道列表获取、节目单生成、Logo
 ## 功能
 
 - **iptv.py** - 从 IPTV 服务器获取频道列表和节目单，生成多种 M3U 文件
+- **Web 首页** - 每次更新后生成播放列表导航页，支持一键复制链接和频道统计
 - **getlogo.py** - 并发下载频道 Logo（5线程）
 - **rtspproxy.py** - RTSP 代理服务器，处理地址转换和流转发
 - **starttask.py** - 定时任务调度器（每天 01:00/13:00 执行）
@@ -51,6 +52,8 @@ NET_SERVER=你的外网域名
 - `BOFANG_SERVER` - 组播转单播服务器 IP，本项目使用 [rtp2httpd](https://github.com/stackia/rtp2httpd) 实现组播转单播
 - `NET_SERVER` - 外网访问域名（无外网需求可不改）
 
+> `WEB_PATH` 和 `LOGO_PATH` 必须与 `lighttpd.conf` 的 `server.document-root` 一致，默认都是 `/app/output/lighttpd/root/`。如果旧配置里写的是 `lighttps`，请改成 `lighttpd`；旧目录里的文件不会被 Web 服务读取，重新运行一次任务即可在新目录生成。
+
 ### 4. 复制脚本到配置目录
 
 ```bash
@@ -67,13 +70,19 @@ docker compose up -d
 
 | 服务 | 地址 | 说明 |
 |------|------|------|
-| Web 目录 | http://your-ip:2000/ | 文件列表 |
+| Web 首页 | http://your-ip:2000/ | 播放列表导航、频道统计和文件入口 |
 | 组播源 | http://your-ip:2000/iptv.m3u | IGMP 组播地址 |
 | 组播转单播 | http://your-ip:2000/LanLive.m3u | 内网直播（组播转单播） |
 | 单播源 | http://your-ip:2000/LanReplay.m3u | 内网回看（单播） |
 | 外网直播 | http://your-ip:2000/NetLive.m3u | 外网直播 |
 | 外网回看 | http://your-ip:2000/NetReplay.m3u | 外网回看 |
 | EPG 节目单 | http://your-ip:2000/PL.xml.gz | 节目单（gzip） |
+
+## Web 首页
+
+每次 `iptv.py` 执行完成后，会在 `output/lighttpd/root/index.html` 生成首页。页面汇总内网/外网直播与回看、组播源、节目单和频道 Logo 入口，显示频道数、节目数和分组统计，并提供一键复制链接。样式和脚本全部内联，不依赖外网资源，手机打开也能直接复制链接。
+
+首页是静态文件，文案和样式可以在 `iptv.py` 的 `INDEX_TEMPLATE` 中调整；修改后重新运行一次任务即可生效。
 
 ## 抓包方法
 
@@ -152,7 +161,7 @@ heiptv/
 │   ├── getlogo.py       # 脚本副本
 │   ├── rtspproxy.py     # 脚本副本
 │   └── starttask.py     # 脚本副本
-├── output/              # 输出目录（挂载到容器 /app/output）
+├── output/              # 输出目录（挂载到容器 /app/output，包含 index.html）
 └── docs/                # 文档截图
 ```
 
@@ -191,6 +200,9 @@ heiptv/
 7. **参数提取** - 新增抓包参数自动提取脚本
 8. **镜像优化** - 使用 Ubuntu 22.04 基础镜像，脚本通过 volume 挂载便于更新
 9. **路径修复** - 修复了 `lighttps` 拼写错误为 `lighttpd`
+10. **Web 首页** - 每次更新后自动生成播放列表导航页，支持复制链接和频道统计
+11. **输出稳定性** - M3U、EPG 和首页改为临时文件写入后原子替换，更新期间不会读到半截文件
+12. **缓存优化** - 播放列表和节目单使用 no-cache，Logo 允许缓存一天，更新后客户端能及时拿到新文件
 
 ## 免责声明
 
