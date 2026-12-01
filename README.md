@@ -66,6 +66,8 @@ cp iptv.py getlogo.py rtspproxy.py starttask.py extract_auth.py config/
 docker compose up -d
 ```
 
+> 构建镜像默认使用阿里云 apt/pip 镜像。如果在海外网络构建，可以修改 `Dockerfile` 顶部的 `APT_MIRROR` 和 `PIP_INDEX_URL`。
+
 ### 6. 访问服务
 
 | 服务 | 地址 | 说明 |
