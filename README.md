@@ -11,6 +11,7 @@ Docker 化的 IPTV 工具集，包含频道列表获取、节目单生成、Logo
 - **iptv.py** - 从 IPTV 服务器获取频道列表和节目单，生成多种 M3U 文件
 - **Web 首页** - 每次更新后生成播放列表导航页，支持一键复制链接和频道统计
 - **M3U 预览** - 在浏览器里查看播放列表文本，并可下载原文件
+- **rtp2httpd 回看** - 生成直播 + 完整 catchup-source 的专用回看 M3U
 - **频道列表** - 按分组预览全部频道，支持搜索和筛选
 - **浏览器播放** - 频道列表点“播放”弹窗内嵌 rtp2httpd 播放器
 - **Logo 预览** - 自动生成频道 Logo 缩略图页，支持搜索和分组筛选
@@ -80,6 +81,7 @@ docker compose up -d
 |------|------|------|
 | Web 首页 | http://your-ip:2000/ | 播放列表导航、频道统计和文件入口 |
 | M3U 预览 | http://your-ip:2000/playlists.html | 查看 M3U 文本内容并下载原文件 |
+| rtp2httpd 回看 | http://your-ip:2000/Rtp2httpdReplay.m3u | 直播 + 回看专用播放列表 |
 | 频道列表 | http://your-ip:2000/channels/ | 按分组浏览全部频道，支持搜索和筛选 |
 | 浏览器播放器 | http://BOFANG_SERVER:5140/player | rtp2httpd 内置播放器（需配置 M3U） |
 | 频道 Logo | http://your-ip:2000/logo/ | 缩略图预览、搜索和分组筛选 |
@@ -102,7 +104,7 @@ docker compose up -d
 
 ### 播放列表预览
 
-首页播放列表卡片的“预览”会打开 `playlists.html`，用标签页查看 5 个 M3U 的文本内容，显示文件大小和行数，并可下载原文件；不会再直接触发播放器或下载。播放器里仍然使用原始 M3U 地址。
+首页播放列表卡片的“预览”会打开 `playlists.html`，用标签页查看 6 个 M3U 的文本内容，显示文件大小和行数，并可下载原文件；不会再直接触发播放器或下载。播放器里仍然使用原始 M3U 地址。
 
 ### 频道列表
 
@@ -128,7 +130,21 @@ external-m3u-update-interval = 3600
 
 > rtp2httpd 所在设备需要安装 `curl`、`uclient-fetch` 或 `wget` 之一，并能访问本项目的 M3U 地址。
 
-`iptv.m3u` 包含直播地址和 EPG；需要回看时，播放列表还需要带 `catchup-source`。当前脚本还没有生成“直播 + 回看”合并的专用播放列表，回看需要另外配置带 `catchup-source` 的 M3U。
+`iptv.m3u` 包含直播地址和 EPG；需要回看时，播放列表还需要带 `catchup-source`。脚本额外生成了一份 rtp2httpd 专用回看列表：
+
+```text
+http://服务器IP:2000/Rtp2httpdReplay.m3u
+```
+
+这份列表每个频道的主地址是 `rtp://` 直播源，`catchup-source` 是完整的 RTSP 回看地址，并自动追加 `&playseek=${(b)yyyyMMddHHmmss}-${(e)yyyyMMddHHmmss}`（原地址已有查询参数时用 `&`，否则用 `?`）。把 rtp2httpd 的 `external-m3u` 指向它，就能在播放器节目单里回看：
+
+```ini
+[global]
+external-m3u = http://服务器IP:2000/Rtp2httpdReplay.m3u
+external-m3u-update-interval = 3600
+```
+
+现有的 `LanReplay.m3u` / `NetReplay.m3u` 是给普通播放器使用的相对 `catchup` 写法，rtp2httpd 可能无法识别，回看优先使用 `Rtp2httpdReplay.m3u`。如果运营商使用的回看参数不是 `playseek`，需要相应修改 `iptv.py` 的生成逻辑。
 
 注意事项：
 
@@ -231,6 +247,7 @@ heiptv/
 │       ├── channels/    # 频道列表页
 │       ├── logo/        # Logo 预览页和图标
 │       ├── *.m3u        # 播放列表
+│       ├── Rtp2httpdReplay.m3u # rtp2httpd 回看专用列表
 │       └── PL.xml.gz    # EPG 节目单（同时生成 PL.xml）
 └── docs/                # 文档截图
 ```
@@ -277,6 +294,7 @@ heiptv/
 14. **频道列表** - `/channels/` 按分组展示全部频道，支持搜索和筛选
 15. **浏览器播放** - 频道列表可直接弹窗播放 rtp2httpd 流，支持 `#频道名` 直达
 16. **M3U 预览** - 首页播放列表卡片支持预览文本和下载原文件
+17. **rtp2httpd 回看** - 生成直播 + 完整 catchup-source 的专用回看 M3U，适配 rtp2httpd 内置播放器
 
 ## 免责声明
 

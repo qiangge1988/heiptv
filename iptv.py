@@ -57,6 +57,7 @@ class Config:
     iptv_name = 'iptv.m3u'
     NetLive_name = 'NetLive.m3u'
     NetReplay_name = 'NetReplay.m3u'
+    Rtp2httpdReplay_name = 'Rtp2httpdReplay.m3u'
 
     # 鉴权参数
     USER_ID = os.getenv('USER_ID', '')
@@ -241,6 +242,7 @@ footer a { text-decoration-color: var(--line); text-underline-offset: 3px; }
     <div class="grid">
       $playlist_cards
     </div>
+    $rtp2httpd_replay_link
   </section>
 
   <section>
@@ -1365,6 +1367,7 @@ class IPTVService:
         self.generate_iptvm3u(channeldata)
         self.generate_NetLivem3u(channeldata)
         self.generate_NetReplaym3u(channeldata)
+        self.generate_Rtp2httpdReplaym3u(channeldata)
 
         # 生成节目单文件
         self.generate_playlist(playlistdata)
@@ -1455,6 +1458,40 @@ class IPTVService:
             logging.info(f'M3U文件已生成：{file_path}')
         except Exception as e:
             logging.error(f"生成外网回看M3U文件失败: {e}")
+
+    def generate_Rtp2httpdReplaym3u(self, channeldata):
+        """生成 rtp2httpd 专用回看 M3U：直播 RTP + 完整 RTSP catchup-source。"""
+        file_path = os.path.join(self.config.web_path, self.config.Rtp2httpdReplay_name)
+        epg_url = f'http://{self.config.LanServer}:{self.config.WebPort}/{self.config.playlistgz}'
+
+        try:
+            with self._atomic_open(file_path) as f:
+                f.write(f'#EXTM3U name="河北联通IPTV" x-tvg-url="{epg_url}"\n')
+                for _, _, channelname, userchannelID, group_title, rtspurl, igmpurl in channeldata:
+                    if not rtspurl or not igmpurl:
+                        continue
+
+                    if not rtspurl.startswith('rtsp://'):
+                        rtspurl = 'rtsp://' + rtspurl
+                    if 'REDACTED_RTSP_SERVER' in rtspurl:
+                        rtspurl = rtspurl.replace('REDACTED_RTSP_SERVER', self.config.RTSPServerIP)
+
+                    separator = '&' if '?' in rtspurl else '?'
+                    catchup_source = (
+                        f'{rtspurl}{separator}'
+                        'playseek=${(b)yyyyMMddHHmmss}-${(e)yyyyMMddHHmmss}'
+                    )
+                    channellogo = f"http://{self.config.LanServer}:{self.config.WebPort}/logo/{userchannelID}.png"
+
+                    f.write(
+                        f'#EXTINF:-1 tvg-id="{userchannelID}" tvg-name="{channelname}" '
+                        f'tvg-logo="{channellogo}" group-title="{group_title}" '
+                        f'catchup="default" catchup-source="{catchup_source}",{channelname}\n'
+                    )
+                    f.write(f'rtp://{igmpurl}\n')
+            logging.info(f'rtp2httpd 回看 M3U 已生成：{file_path}')
+        except Exception as e:
+            logging.error(f'生成 rtp2httpd 回看 M3U 失败: {e}')
 
     def generate_playlist(self, playlistdata):
         """生成EPG节目单XML文件"""
@@ -1590,6 +1627,11 @@ class IPTVService:
             f' · <a href="{html.escape(player_url)}" target="_blank" rel="noopener">打开浏览器播放器</a>'
             if player_url else ''
         )
+        replay_name = html.escape(self.config.Rtp2httpdReplay_name)
+        rtp2httpd_replay_link = (
+            f'<p class="more"><a href="{replay_name}" download>下载 rtp2httpd 回看 M3U</a> · '
+            f'<a href="playlists.html?file={replay_name}">预览</a></p>'
+        )
 
         page = INDEX_TEMPLATE.substitute(
             updated=datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
@@ -1600,6 +1642,7 @@ class IPTVService:
             epg_card=epg_card,
             group_chips=group_chips,
             player_link=player_link,
+            rtp2httpd_replay_link=rtp2httpd_replay_link,
         )
 
         try:
@@ -1708,6 +1751,7 @@ class IPTVService:
             (self.config.LanReplay_name, '内网回看'),
             (self.config.NetLive_name, '外网直播'),
             (self.config.NetReplay_name, '外网回看'),
+            (self.config.Rtp2httpdReplay_name, 'rtp2httpd 回看'),
             (self.config.iptv_name, '组播源'),
         ]
         tabs = []
@@ -1981,6 +2025,7 @@ def main():
         logging.info(f"  - 内网直播: {os.path.join(config.web_path, config.LanLive_name)}")
         logging.info(f"  - 外网直播: {os.path.join(config.web_path, config.NetLive_name)}")
         logging.info(f"  - 外网回看: {os.path.join(config.web_path, config.NetReplay_name)}")
+        logging.info(f"  - rtp2httpd 回看: {os.path.join(config.web_path, config.Rtp2httpdReplay_name)}")
         logging.info(f"  - Web 首页: {os.path.join(config.web_path, 'index.html')}")
         logging.info(f"  - Logo 预览页: {os.path.join(config.web_path, 'logo', 'index.html')}")
         logging.info(f"  - 频道列表: {os.path.join(config.web_path, 'channels', 'index.html')}")
