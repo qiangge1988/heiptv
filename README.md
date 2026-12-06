@@ -10,6 +10,7 @@ Docker 化的 IPTV 工具集，包含频道列表获取、节目单生成、Logo
 
 - **iptv.py** - 从 IPTV 服务器获取频道列表和节目单，生成多种 M3U 文件
 - **Web 首页** - 每次更新后生成播放列表导航页，支持一键复制链接和频道统计
+- **M3U 预览** - 在浏览器里查看播放列表文本，并可下载原文件
 - **频道列表** - 按分组预览全部频道，支持搜索和筛选
 - **浏览器播放** - 频道列表点“播放”弹窗内嵌 rtp2httpd 播放器
 - **Logo 预览** - 自动生成频道 Logo 缩略图页，支持搜索和分组筛选
@@ -78,6 +79,7 @@ docker compose up -d
 | 服务 | 地址 | 说明 |
 |------|------|------|
 | Web 首页 | http://your-ip:2000/ | 播放列表导航、频道统计和文件入口 |
+| M3U 预览 | http://your-ip:2000/playlists.html | 查看 M3U 文本内容并下载原文件 |
 | 频道列表 | http://your-ip:2000/channels/ | 按分组浏览全部频道，支持搜索和筛选 |
 | 浏览器播放器 | http://BOFANG_SERVER:5140/player | rtp2httpd 内置播放器（需配置 M3U） |
 | 频道 Logo | http://your-ip:2000/logo/ | 缩略图预览、搜索和分组筛选 |
@@ -97,6 +99,10 @@ docker compose up -d
 ### 首页
 
 `output/lighttpd/root/index.html` 是播放列表导航页，汇总内网/外网直播与回看、组播源、节目单和频道 Logo 入口，显示频道数、节目数和分组统计，并提供一键复制链接。
+
+### 播放列表预览
+
+首页播放列表卡片的“预览”会打开 `playlists.html`，用标签页查看 5 个 M3U 的文本内容，显示文件大小和行数，并可下载原文件；不会再直接触发播放器或下载。播放器里仍然使用原始 M3U 地址。
 
 ### 频道列表
 
@@ -135,7 +141,7 @@ external-m3u-update-interval = 3600
 
 `/logo/` 是独立的 Logo 缩略图页，以网格展示频道图标，支持按频道名称、台号搜索和按分组筛选；缺失图标会显示占位。
 
-首页、频道列表和 Logo 预览页都是静态文件，文案和样式可以在 `iptv.py` 的 `INDEX_TEMPLATE`、`CHANNELS_TEMPLATE`、`LOGO_TEMPLATE` 中调整；修改后重新运行一次任务即可生效。
+首页、播放列表预览、频道列表和 Logo 预览页都是静态文件，文案和样式可以在 `iptv.py` 的 `INDEX_TEMPLATE`、`PLAYLISTS_TEMPLATE`、`CHANNELS_TEMPLATE`、`LOGO_TEMPLATE` 中调整；修改后重新运行一次任务即可生效。
 
 ## 抓包方法
 
@@ -221,6 +227,7 @@ heiptv/
 ├── output/              # 输出目录（挂载到容器 /app/output）
 │   └── lighttpd/root/
 │       ├── index.html   # Web 首页
+│       ├── playlists.html # M3U 文本预览页
 │       ├── channels/    # 频道列表页
 │       ├── logo/        # Logo 预览页和图标
 │       ├── *.m3u        # 播放列表
@@ -269,6 +276,7 @@ heiptv/
 13. **Logo 预览** - `/logo/` 自动生成缩略图网格，支持搜索、分组筛选和缺图占位
 14. **频道列表** - `/channels/` 按分组展示全部频道，支持搜索和筛选
 15. **浏览器播放** - 频道列表可直接弹窗播放 rtp2httpd 流，支持 `#频道名` 直达
+16. **M3U 预览** - 首页播放列表卡片支持预览文本和下载原文件
 
 ## 免责声明
 

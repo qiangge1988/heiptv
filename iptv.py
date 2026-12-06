@@ -163,7 +163,7 @@ h2 { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: .02em; }
 .card p { margin: 0; color: var(--muted); font-size: 13px; }
 .filename { display: inline-block; margin: 14px 0 2px; color: var(--ink); font-family: var(--mono); font-size: 12px; }
 .stamp { margin: 0; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
-.actions { display: flex; gap: 8px; margin-top: auto; padding-top: 18px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 18px; }
 .btn {
   display: inline-flex; align-items: center; justify-content: center;
   min-height: 34px; padding: 0 13px;
@@ -762,6 +762,180 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8p
 </html>
 """)
 
+# M3U 文本预览页模板，输出到 playlists.html。
+PLAYLISTS_TEMPLATE = string.Template("""<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>播放列表预览 · 河北联通 IPTV</title>
+<style>
+:root {
+  --paper: #f2f4f5;
+  --surface: #ffffff;
+  --ink: #17232d;
+  --muted: #5b6b77;
+  --line: #dbe2e6;
+  --blue: #2f6f9f;
+  --mono: "SFMono-Regular", "Cascadia Code", "Roboto Mono", Consolas, "Liberation Mono", monospace;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  font-size: 15px;
+  line-height: 1.7;
+}
+a { color: inherit; }
+button { font: inherit; -webkit-tap-highlight-color: transparent; }
+
+.signal { display: grid; grid-template-columns: repeat(7, 1fr); height: 6px; }
+.signal span:nth-child(1) { background: #c9c9c9; }
+.signal span:nth-child(2) { background: #d6c04a; }
+.signal span:nth-child(3) { background: #4f9d9a; }
+.signal span:nth-child(4) { background: #4f9d69; }
+.signal span:nth-child(5) { background: #7b5aa6; }
+.signal span:nth-child(6) { background: #c65a4b; }
+.signal span:nth-child(7) { background: #2f6f9f; }
+
+.wrap { width: min(1080px, calc(100% - 40px)); margin: 0 auto; }
+.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; padding: 22px 0 0; }
+.brand { display: flex; align-items: baseline; gap: 10px; font-weight: 700; letter-spacing: .04em; }
+.brand .word { font-size: 15px; }
+.brand .cn { font-size: 12px; font-weight: 500; color: var(--muted); letter-spacing: .08em; }
+.back { font-size: 12px; color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); padding-bottom: 1px; }
+.back:hover { color: var(--ink); border-color: var(--ink); }
+
+.head { padding: 42px 0 24px; border-bottom: 1px solid var(--line); }
+h1 { margin: 0; font-size: clamp(30px, 4vw, 42px); line-height: 1.2; letter-spacing: -.03em; }
+.lede { margin: 10px 0 0; color: var(--muted); font-size: 14px; }
+
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 24px; }
+.tab { padding: 6px 11px; border: 1px solid var(--line); border-radius: 2px; background: var(--surface); color: var(--muted); font-size: 12px; cursor: pointer; }
+.tab:hover { border-color: var(--ink); }
+.tab:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.tab.active { background: var(--ink); border-color: var(--ink); color: #fff; }
+
+.viewer { margin-top: 12px; overflow: hidden; background: #0b1218; border: 1px solid #2a3a45; border-radius: 3px; }
+.viewer-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 14px; background: #14212a; color: #dbe7ee; font-size: 12px; }
+.viewer-file { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.viewer-file code { color: #fff; font-family: var(--mono); font-size: 12px; }
+.viewer-meta { color: #93a6b2; font-family: var(--mono); font-size: 11px; }
+.viewer-download { color: #aab8c2; text-decoration: none; border-bottom: 1px solid #3b4b56; white-space: nowrap; }
+.viewer-download:hover { color: #fff; border-color: #fff; }
+.code { margin: 0; padding: 16px 18px; max-height: 68vh; overflow: auto; background: #0b1218; color: #dbe7ee; font-family: var(--mono); font-size: 12px; line-height: 1.7; white-space: pre; tab-size: 4; }
+.code[hidden] { display: none; }
+
+footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 20px; margin-top: 38px; padding: 20px 0 34px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+footer a { text-decoration-color: var(--line); text-underline-offset: 3px; }
+
+@media (max-width: 720px) {
+  .wrap { width: min(100% - 28px, 560px); }
+  .top { padding-top: 16px; }
+  .head { padding: 32px 0 20px; }
+  .viewer-bar { align-items: flex-start; }
+  .viewer-file { flex-wrap: wrap; gap: 4px 10px; }
+  .code { max-height: 60vh; padding: 12px; font-size: 11px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}
+</style>
+</head>
+<body>
+<div class="signal" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+<div class="wrap">
+  <header class="top">
+    <div class="brand"><span class="word">HEIPTV</span><span class="cn">河北联通 IPTV</span></div>
+    <a class="back" href="./">返回首页</a>
+  </header>
+
+  <section class="head">
+    <h1>播放列表预览</h1>
+    <p class="lede">直接查看生成的 M3U 文本。播放器使用的仍然是原始文件地址。</p>
+  </section>
+
+  <div class="tabs" role="tablist" aria-label="播放列表文件">
+    $tabs
+  </div>
+
+  <div class="viewer">
+    <div class="viewer-bar">
+      <div class="viewer-file">
+        <code id="file-name">$first_name</code>
+        <span class="viewer-meta" id="file-meta">$first_meta</span>
+      </div>
+      <a class="viewer-download" id="file-download" href="$first_file" download>下载原文件</a>
+    </div>
+    $code_blocks
+  </div>
+
+  <footer>
+    <span>共 $file_count 个播放列表，页面生成于 $updated</span>
+    <span><a href="channels/">频道列表</a></span>
+  </footer>
+</div>
+<script>
+(function () {
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.tab'));
+  var blocks = Array.prototype.slice.call(document.querySelectorAll('.code'));
+  var nameEl = document.getElementById('file-name');
+  var metaEl = document.getElementById('file-meta');
+  var downloadEl = document.getElementById('file-download');
+  if (!tabs.length) { return; }
+
+  function select(file, updateUrl) {
+    var tab = tabs.filter(function (item) {
+      return item.getAttribute('data-file') === file;
+    })[0] || tabs[0];
+    file = tab.getAttribute('data-file');
+
+    tabs.forEach(function (item) {
+      var active = item === tab;
+      item.classList.toggle('active', active);
+      item.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+
+    var block = null;
+    blocks.forEach(function (item) {
+      var show = item.getAttribute('data-file') === file;
+      item.hidden = !show;
+      if (show) { block = item; }
+    });
+
+    nameEl.textContent = file;
+    metaEl.textContent = block ? (block.getAttribute('data-meta') || '') : '';
+    downloadEl.href = file;
+    downloadEl.setAttribute('download', file);
+
+    if (updateUrl) {
+      try {
+        history.replaceState(null, '', '?file=' + encodeURIComponent(file));
+      } catch (e) {}
+    }
+  }
+
+  tabs.forEach(function (tab) {
+    tab.addEventListener('click', function () {
+      select(tab.getAttribute('data-file'), true);
+    });
+  });
+
+  var initial = '';
+  try {
+    initial = new URLSearchParams(window.location.search).get('file') || '';
+  } catch (e) {}
+  select(initial, false);
+})();
+</script>
+</body>
+</html>
+""")
+
 class IPTVService:
     """IPTV服务类，封装核心业务逻辑"""
 
@@ -1196,10 +1370,11 @@ class IPTVService:
         self.generate_playlist(playlistdata)
         self.generate_playlistgz()
 
-        # 生成 Web 首页、Logo 预览页和频道列表
+        # 生成 Web 首页、Logo 预览页、频道列表和 M3U 预览
         self.generate_index(channeldata, playlistdata)
         self.generate_logo_index(channeldata)
         self.generate_channel_index(channeldata)
+        self.generate_playlist_preview()
 
     # M3U文件生成方法
     def generate_LanLivem3u(self, channeldata):
@@ -1526,6 +1701,68 @@ class IPTVService:
         except Exception as e:
             logging.error(f'生成频道列表预览页失败: {e}')
 
+    def generate_playlist_preview(self):
+        """生成 M3U 文本预览页，方便在浏览器里直接查看播放列表。"""
+        playlists = [
+            (self.config.LanLive_name, '内网直播'),
+            (self.config.LanReplay_name, '内网回看'),
+            (self.config.NetLive_name, '外网直播'),
+            (self.config.NetReplay_name, '外网回看'),
+            (self.config.iptv_name, '组播源'),
+        ]
+        tabs = []
+        blocks = []
+        first_name = html.escape(playlists[0][0])
+        first_meta = '待生成'
+
+        for index, (filename, label) in enumerate(playlists):
+            file_path = os.path.join(self.config.web_path, filename)
+            try:
+                with open(file_path, 'r', encoding='utf-8') as f:
+                    content = f.read()
+                meta = self._file_meta(filename)
+                meta_text = f'{meta["size"]} · {len(content.splitlines())} 行'
+            except OSError:
+                content = '文件尚未生成。'
+                meta_text = '待生成'
+
+            filename_html = html.escape(filename)
+            label_html = html.escape(label)
+            meta_html = html.escape(meta_text)
+            active = ' active' if index == 0 else ''
+            selected = 'true' if index == 0 else 'false'
+            hidden = '' if index == 0 else ' hidden'
+
+            tabs.append(
+                f'<button type="button" class="tab{active}" data-file="{filename_html}" '
+                f'role="tab" aria-selected="{selected}">{label_html}</button>'
+            )
+            blocks.append(
+                f'<pre class="code" data-file="{filename_html}" data-meta="{meta_html}"{hidden}>'
+                f'{html.escape(content)}</pre>'
+            )
+            if index == 0:
+                first_name = filename_html
+                first_meta = meta_html
+
+        page = PLAYLISTS_TEMPLATE.substitute(
+            updated=datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+            file_count=len(playlists),
+            tabs=''.join(tabs),
+            code_blocks=''.join(blocks),
+            first_name=first_name,
+            first_meta=first_meta,
+            first_file=first_name,
+        )
+
+        file_path = os.path.join(self.config.web_path, 'playlists.html')
+        try:
+            with self._atomic_open(file_path) as f:
+                f.write(page)
+            logging.info(f'M3U 文本预览页已生成：{file_path}')
+        except Exception as e:
+            logging.error(f'生成 M3U 文本预览页失败: {e}')
+
     @staticmethod
     def _format_size(size):
         """把字节数格式化为易读大小。"""
@@ -1586,7 +1823,8 @@ class IPTVService:
             f'<p class="stamp">{meta["stamp"]}</p>'
             '<div class="actions">'
             f'<button type="button" class="btn primary" data-copy="{filename_html}">复制链接</button>'
-            f'<a class="btn" href="{filename_html}">打开</a>'
+            f'<a class="btn" href="playlists.html?file={filename_html}">预览</a>'
+            f'<a class="btn" href="{filename_html}" download>下载</a>'
             '</div></article>'
         )
 
@@ -1746,6 +1984,7 @@ def main():
         logging.info(f"  - Web 首页: {os.path.join(config.web_path, 'index.html')}")
         logging.info(f"  - Logo 预览页: {os.path.join(config.web_path, 'logo', 'index.html')}")
         logging.info(f"  - 频道列表: {os.path.join(config.web_path, 'channels', 'index.html')}")
+        logging.info(f"  - M3U 预览页: {os.path.join(config.web_path, 'playlists.html')}")
 
     except Exception as e:
         logging.error(f"程序执行出错: {e}")
