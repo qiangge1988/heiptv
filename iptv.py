@@ -195,6 +195,9 @@ h2 { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: .02em; }
 }
 .chip b { color: var(--ink); font-family: var(--mono); font-size: 13px; font-weight: 600; }
 .chip.empty { color: var(--muted); }
+.more { margin: 14px 0 0; font-size: 12px; }
+.more a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); padding-bottom: 1px; }
+.more a:hover { color: var(--ink); border-color: var(--ink); }
 footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 20px; margin-top: 44px; padding: 20px 0 34px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
 footer a { text-decoration-color: var(--line); text-underline-offset: 3px; }
 .vh { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
@@ -248,6 +251,7 @@ footer a { text-decoration-color: var(--line); text-underline-offset: 3px; }
   <section>
     <div class="section-head"><h2>频道分布</h2><span class="section-note">共 $channel_count 个频道</span></div>
     <div class="groups">$group_chips</div>
+    <p class="more"><a href="channels/">查看完整频道列表</a></p>
   </section>
 
   <footer>
@@ -456,6 +460,203 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8p
       if (visible) { shown += 1; }
     });
     count.textContent = '显示 ' + shown + ' / ' + cards.length + ' 个频道';
+    empty.hidden = shown !== 0;
+  }
+
+  chips.forEach(function (chip) {
+    chip.addEventListener('click', function () {
+      activeGroup = chip.getAttribute('data-group') || '';
+      chips.forEach(function (item) {
+        var active = item === chip;
+        item.classList.toggle('active', active);
+        item.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+      apply();
+    });
+  });
+
+  search.addEventListener('input', apply);
+  apply();
+})();
+</script>
+</body>
+</html>
+""")
+
+# 频道列表预览页模板，输出到 channels/index.html。
+CHANNELS_TEMPLATE = string.Template("""<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>频道列表 · 河北联通 IPTV</title>
+<style>
+:root {
+  --paper: #f2f4f5;
+  --surface: #ffffff;
+  --ink: #17232d;
+  --muted: #5b6b77;
+  --line: #dbe2e6;
+  --blue: #2f6f9f;
+  --mono: "SFMono-Regular", "Cascadia Code", "Roboto Mono", Consolas, "Liberation Mono", monospace;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  font-size: 15px;
+  line-height: 1.7;
+}
+a { color: inherit; }
+button, input { font: inherit; }
+button { -webkit-tap-highlight-color: transparent; }
+
+.signal { display: grid; grid-template-columns: repeat(7, 1fr); height: 6px; }
+.signal span:nth-child(1) { background: #c9c9c9; }
+.signal span:nth-child(2) { background: #d6c04a; }
+.signal span:nth-child(3) { background: #4f9d9a; }
+.signal span:nth-child(4) { background: #4f9d69; }
+.signal span:nth-child(5) { background: #7b5aa6; }
+.signal span:nth-child(6) { background: #c65a4b; }
+.signal span:nth-child(7) { background: #2f6f9f; }
+
+.wrap { width: min(1080px, calc(100% - 40px)); margin: 0 auto; }
+.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; padding: 22px 0 0; }
+.brand { display: flex; align-items: baseline; gap: 10px; font-weight: 700; letter-spacing: .04em; }
+.brand .word { font-size: 15px; }
+.brand .cn { font-size: 12px; font-weight: 500; color: var(--muted); letter-spacing: .08em; }
+.back { font-size: 12px; color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); padding-bottom: 1px; }
+.back:hover { color: var(--ink); border-color: var(--ink); }
+
+.head { padding: 42px 0 24px; border-bottom: 1px solid var(--line); }
+h1 { margin: 0; font-size: clamp(30px, 4vw, 42px); line-height: 1.2; letter-spacing: -.03em; }
+.lede { margin: 10px 0 0; color: var(--muted); font-size: 14px; }
+
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; padding: 24px 0 14px; }
+.search { position: relative; flex: 1 1 260px; max-width: 360px; }
+.search svg { position: absolute; left: 12px; top: 50%; width: 16px; height: 16px; transform: translateY(-50%); fill: none; stroke: var(--muted); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.search input { width: 100%; height: 38px; padding: 0 12px 0 36px; border: 1px solid var(--line); border-radius: 2px; background: var(--surface); color: var(--ink); outline: none; }
+.search input:focus { border-color: var(--blue); box-shadow: 0 0 0 2px rgba(47, 111, 159, .15); }
+.search input::placeholder { color: #8a97a0; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: baseline; gap: 6px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 2px; background: var(--surface); color: var(--muted); font-size: 12px; cursor: pointer; }
+.chip b { color: var(--ink); font-family: var(--mono); font-size: 11px; font-weight: 600; }
+.chip:hover { border-color: var(--ink); }
+.chip:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.chip.active { background: var(--ink); border-color: var(--ink); color: #fff; }
+.chip.active b { color: #fff; }
+
+.count { padding: 0 0 10px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.group { margin-top: 24px; }
+.group[hidden] { display: none; }
+.group-head {
+  position: sticky; top: 0; z-index: 1;
+  display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+  margin: 0; padding: 8px 0;
+  background: var(--paper); border-bottom: 1px solid var(--line);
+  font-size: 14px; font-weight: 700; letter-spacing: .02em;
+}
+.group-head b { color: var(--muted); font-family: var(--mono); font-size: 11px; font-weight: 500; }
+.rows { margin-top: 10px; overflow: hidden; background: var(--surface); border: 1px solid var(--line); border-radius: 2px; }
+.channel {
+  display: grid; grid-template-columns: 52px 54px minmax(0, 1fr); align-items: center; gap: 12px;
+  padding: 7px 12px; border-top: 1px solid #eef2f4;
+}
+.channel:first-child { border-top: 0; }
+.channel[hidden] { display: none; }
+.num { color: var(--muted); font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
+.thumb { display: flex; align-items: center; justify-content: center; width: 54px; height: 36px; padding: 3px; overflow: hidden; background: #fff; border: 1px solid #eef2f4; border-radius: 1px; }
+.thumb img { width: auto; height: auto; max-width: 100%; max-height: 100%; object-fit: contain; }
+.thumb-placeholder { display: none; color: #8a97a0; font-size: 10px; }
+.channel.missing .thumb img { display: none; }
+.channel.missing .thumb-placeholder { display: block; }
+.name { overflow: hidden; font-size: 14px; line-height: 1.45; text-overflow: ellipsis; white-space: nowrap; }
+
+.empty { margin: 30px 0; padding: 30px; border: 1px dashed var(--line); color: var(--muted); font-size: 13px; text-align: center; }
+.empty[hidden] { display: none; }
+footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 20px; margin-top: 38px; padding: 20px 0 34px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+
+@media (max-width: 720px) {
+  .wrap { width: min(100% - 28px, 560px); }
+  .top { padding-top: 16px; }
+  .head { padding: 32px 0 20px; }
+  .toolbar { align-items: stretch; }
+  .search { max-width: none; }
+  .group { margin-top: 20px; }
+  .group-head { padding: 7px 0; font-size: 13px; }
+  .channel { grid-template-columns: 40px 46px minmax(0, 1fr); gap: 9px; padding: 7px 10px; }
+  .thumb { width: 46px; height: 32px; }
+  .name { font-size: 13px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}
+</style>
+</head>
+<body>
+<div class="signal" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+<div class="wrap">
+  <header class="top">
+    <div class="brand"><span class="word">HEIPTV</span><span class="cn">河北联通 IPTV</span></div>
+    <a class="back" href="../">返回首页</a>
+  </header>
+
+  <section class="head">
+    <h1>频道列表</h1>
+    <p class="lede">共 $channel_count 个频道，按分组整理。可以搜索频道名称或台号，也可以只看某一组。</p>
+  </section>
+
+  <section class="toolbar" aria-label="筛选频道">
+    <label class="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+      <input id="search" type="search" placeholder="搜索频道名称或台号" autocomplete="off" aria-label="搜索频道">
+    </label>
+    <div class="chips" role="group" aria-label="按分组筛选">
+      $group_chips
+    </div>
+  </section>
+
+  <div class="count" id="count" aria-live="polite">显示 $channel_count / $channel_count 个频道</div>
+  <div id="groups">
+    $group_sections
+  </div>
+  <p class="empty" id="empty" hidden>没有匹配的频道。</p>
+
+  <footer>
+    <span>频道数据来自 IPTV 服务器，每次更新任务后重建。</span>
+    <span>页面生成于 $updated</span>
+  </footer>
+</div>
+<script>
+(function () {
+  var sections = Array.prototype.slice.call(document.querySelectorAll('.group'));
+  var chips = Array.prototype.slice.call(document.querySelectorAll('.chip[data-group]'));
+  var search = document.getElementById('search');
+  var count = document.getElementById('count');
+  var empty = document.getElementById('empty');
+  var total = document.querySelectorAll('.channel').length;
+  var activeGroup = '';
+
+  function apply() {
+    var q = (search.value || '').trim().toLowerCase();
+    var shown = 0;
+    sections.forEach(function (section) {
+      var groupMatch = !activeGroup || section.getAttribute('data-group') === activeGroup;
+      var visible = 0;
+      section.querySelectorAll('.channel').forEach(function (row) {
+        var matchQuery = !q || (row.getAttribute('data-search') || '').indexOf(q) !== -1;
+        var show = groupMatch && matchQuery;
+        row.hidden = !show;
+        if (show) { visible += 1; }
+      });
+      section.hidden = visible === 0;
+      shown += visible;
+    });
+    count.textContent = '显示 ' + shown + ' / ' + total + ' 个频道';
     empty.hidden = shown !== 0;
   }
 
@@ -913,9 +1114,10 @@ class IPTVService:
         self.generate_playlist(playlistdata)
         self.generate_playlistgz()
 
-        # 生成 Web 首页和 Logo 预览页
+        # 生成 Web 首页、Logo 预览页和频道列表
         self.generate_index(channeldata, playlistdata)
         self.generate_logo_index(channeldata)
+        self.generate_channel_index(channeldata)
 
     # M3U文件生成方法
     def generate_LanLivem3u(self, channeldata):
@@ -1171,6 +1373,51 @@ class IPTVService:
         except Exception as e:
             logging.error(f'生成频道 Logo 预览页失败: {e}')
 
+    def generate_channel_index(self, channeldata):
+        """生成频道列表预览页，按分组展示全部频道。"""
+        channels_dir = os.path.join(self.config.web_path, 'channels')
+        os.makedirs(channels_dir, exist_ok=True)
+
+        groups = {}
+        for channel in channeldata:
+            if len(channel) >= 7:
+                groups.setdefault(channel[4], []).append(channel)
+
+        total = sum(len(items) for items in groups.values())
+        chips = [
+            f'<button type="button" class="chip active" data-group="" aria-pressed="true">'
+            f'全部<b>{total}</b></button>'
+        ]
+        sections = []
+        for group_name, channels in groups.items():
+            escaped = html.escape(group_name)
+            chips.append(
+                f'<button type="button" class="chip" data-group="{escaped}" aria-pressed="false">'
+                f'{escaped}<b>{len(channels)}</b></button>'
+            )
+            rows = '\n'.join(self._render_channel_row(channel) for channel in channels)
+            sections.append(
+                f'<section class="group" data-group="{escaped}">'
+                f'<h2 class="group-head"><span>{escaped}</span><b>{len(channels)} 个频道</b></h2>'
+                f'<div class="rows">{rows}</div>'
+                '</section>'
+            )
+
+        page = CHANNELS_TEMPLATE.substitute(
+            updated=datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+            channel_count=total,
+            group_chips=''.join(chips),
+            group_sections='\n'.join(sections),
+        )
+
+        file_path = os.path.join(channels_dir, 'index.html')
+        try:
+            with self._atomic_open(file_path) as f:
+                f.write(page)
+            logging.info(f'频道列表预览页已生成：{file_path}')
+        except Exception as e:
+            logging.error(f'生成频道列表预览页失败: {e}')
+
     @staticmethod
     def _format_size(size):
         """把字节数格式化为易读大小。"""
@@ -1274,6 +1521,29 @@ class IPTVService:
             '</a>'
         )
 
+    def _render_channel_row(self, channel):
+        """生成频道列表中的一行。"""
+        _, _, channelname, user_channel_id, group_title, _, _ = channel
+        user_channel_id = str(user_channel_id)
+        number = f'{int(user_channel_id):03d}' if user_channel_id.isdigit() else user_channel_id
+        filename = f'{user_channel_id}.png'
+        name_html = html.escape(channelname)
+        search_html = html.escape(
+            f'{channelname} {user_channel_id} {number} {group_title}'.lower()
+        )
+        group_html = html.escape(group_title)
+        return (
+            f'<div class="channel" data-search="{search_html}" data-group="{group_html}">'
+            f'<span class="num">{html.escape(number)}</span>'
+            '<span class="thumb">'
+            f'<img src="../logo/{html.escape(filename)}" alt="{name_html}" loading="lazy" decoding="async" '
+            'onerror="this.closest(\'.channel\').classList.add(\'missing\')">'
+            '<span class="thumb-placeholder">无</span>'
+            '</span>'
+            f'<span class="name" title="{name_html}">{name_html}</span>'
+            '</div>'
+        )
+
     # 内部辅助方法
     def _write_m3u_file(self, filepath, content_generator, description):
         """写入M3U文件的通用方法"""
@@ -1357,6 +1627,7 @@ def main():
         logging.info(f"  - 外网回看: {os.path.join(config.web_path, config.NetReplay_name)}")
         logging.info(f"  - Web 首页: {os.path.join(config.web_path, 'index.html')}")
         logging.info(f"  - Logo 预览页: {os.path.join(config.web_path, 'logo', 'index.html')}")
+        logging.info(f"  - 频道列表: {os.path.join(config.web_path, 'channels', 'index.html')}")
 
     except Exception as e:
         logging.error(f"程序执行出错: {e}")
