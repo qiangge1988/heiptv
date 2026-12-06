@@ -251,7 +251,7 @@ footer a { text-decoration-color: var(--line); text-underline-offset: 3px; }
   <section>
     <div class="section-head"><h2>频道分布</h2><span class="section-note">共 $channel_count 个频道</span></div>
     <div class="groups">$group_chips</div>
-    <p class="more"><a href="channels/">查看完整频道列表</a></p>
+    <p class="more"><a href="channels/">查看完整频道列表</a>$player_link</p>
   </section>
 
   <footer>
@@ -351,6 +351,7 @@ button { -webkit-tap-highlight-color: transparent; }
 .brand .cn { font-size: 12px; font-weight: 500; color: var(--muted); letter-spacing: .08em; }
 .back { font-size: 12px; color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); padding-bottom: 1px; }
 .back:hover { color: var(--ink); border-color: var(--ink); }
+.nav { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 
 .head { padding: 42px 0 24px; border-bottom: 1px solid var(--line); }
 h1 { margin: 0; font-size: clamp(30px, 4vw, 42px); line-height: 1.2; letter-spacing: -.03em; }
@@ -531,6 +532,7 @@ button { -webkit-tap-highlight-color: transparent; }
 .brand .cn { font-size: 12px; font-weight: 500; color: var(--muted); letter-spacing: .08em; }
 .back { font-size: 12px; color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); padding-bottom: 1px; }
 .back:hover { color: var(--ink); border-color: var(--ink); }
+.nav { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 
 .head { padding: 42px 0 24px; border-bottom: 1px solid var(--line); }
 h1 { margin: 0; font-size: clamp(30px, 4vw, 42px); line-height: 1.2; letter-spacing: -.03em; }
@@ -563,9 +565,10 @@ h1 { margin: 0; font-size: clamp(30px, 4vw, 42px); line-height: 1.2; letter-spac
 .group-head b { color: var(--muted); font-family: var(--mono); font-size: 11px; font-weight: 500; }
 .rows { margin-top: 10px; overflow: hidden; background: var(--surface); border: 1px solid var(--line); border-radius: 2px; }
 .channel {
-  display: grid; grid-template-columns: 52px 54px minmax(0, 1fr); align-items: center; gap: 12px;
+  display: grid; grid-template-columns: 52px 54px minmax(0, 1fr) auto; align-items: center; gap: 12px;
   padding: 7px 12px; border-top: 1px solid #eef2f4;
 }
+.channel.no-player { grid-template-columns: 52px 54px minmax(0, 1fr); }
 .channel:first-child { border-top: 0; }
 .channel[hidden] { display: none; }
 .num { color: var(--muted); font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -575,6 +578,21 @@ h1 { margin: 0; font-size: clamp(30px, 4vw, 42px); line-height: 1.2; letter-spac
 .channel.missing .thumb img { display: none; }
 .channel.missing .thumb-placeholder { display: block; }
 .name { overflow: hidden; font-size: 14px; line-height: 1.45; text-overflow: ellipsis; white-space: nowrap; }
+.play { padding: 4px 9px; border: 1px solid var(--line); border-radius: 2px; background: transparent; color: var(--ink); font-size: 11px; font-weight: 600; cursor: pointer; }
+.play:hover { border-color: var(--ink); }
+.play:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+.player-modal { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 16px; }
+.player-modal[hidden] { display: none; }
+.player-backdrop { position: absolute; inset: 0; background: rgba(8, 15, 20, .78); }
+.player-dialog { position: relative; display: flex; flex-direction: column; width: min(1100px, 100%); height: min(720px, 100%); overflow: hidden; background: #0b1218; border: 1px solid #3b4b56; border-radius: 3px; }
+.player-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; color: #e8eef2; font-size: 12px; }
+.player-actions { display: flex; align-items: center; gap: 12px; }
+.player-external { color: #aab8c2; text-decoration: none; border-bottom: 1px solid #3b4b56; }
+.player-external:hover { color: #fff; border-color: #fff; }
+.player-close { padding: 0 2px; border: 0; background: transparent; color: #e8eef2; font-size: 24px; line-height: 1; cursor: pointer; }
+.player-close:hover { color: #fff; }
+#player-frame { flex: 1; width: 100%; border: 0; background: #000; }
 
 .empty { margin: 30px 0; padding: 30px; border: 1px dashed var(--line); color: var(--muted); font-size: 13px; text-align: center; }
 .empty[hidden] { display: none; }
@@ -588,26 +606,33 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8p
   .search { max-width: none; }
   .group { margin-top: 20px; }
   .group-head { padding: 7px 0; font-size: 13px; }
-  .channel { grid-template-columns: 40px 46px minmax(0, 1fr); gap: 9px; padding: 7px 10px; }
+  .channel { grid-template-columns: 40px 46px minmax(0, 1fr) auto; gap: 9px; padding: 7px 10px; }
+  .channel.no-player { grid-template-columns: 40px 46px minmax(0, 1fr); }
   .thumb { width: 46px; height: 32px; }
   .name { font-size: 13px; }
+  .play { padding: 4px 7px; }
+  .player-modal { padding: 0; }
+  .player-dialog { width: 100%; height: 100%; border: 0; border-radius: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
 </style>
 </head>
-<body>
+<body data-player-base="$player_url">
 <div class="signal" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
 <div class="wrap">
   <header class="top">
     <div class="brand"><span class="word">HEIPTV</span><span class="cn">河北联通 IPTV</span></div>
-    <a class="back" href="../">返回首页</a>
+    <div class="nav">
+      $player_header_link
+      <a class="back" href="../">返回首页</a>
+    </div>
   </header>
 
   <section class="head">
     <h1>频道列表</h1>
-    <p class="lede">共 $channel_count 个频道，按分组整理。可以搜索频道名称或台号，也可以只看某一组。</p>
+    <p class="lede">共 $channel_count 个频道，按分组整理。可以搜索频道名称或台号，也可以只看某一组。点击“播放”会在弹窗中打开 rtp2httpd 播放器。</p>
   </section>
 
   <section class="toolbar" aria-label="筛选频道">
@@ -630,6 +655,20 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8p
     <span>频道数据来自 IPTV 服务器，每次更新任务后重建。</span>
     <span>页面生成于 $updated</span>
   </footer>
+</div>
+
+<div class="player-modal" id="player-modal" hidden>
+  <div class="player-backdrop" data-close-player></div>
+  <div class="player-dialog" role="dialog" aria-modal="true" aria-labelledby="player-title">
+    <div class="player-bar">
+      <span id="player-title">浏览器播放</span>
+      <div class="player-actions">
+        <a class="player-external" id="player-external" href="#" target="_blank" rel="noopener">新窗口打开</a>
+        <button type="button" class="player-close" data-close-player aria-label="关闭播放器">×</button>
+      </div>
+    </div>
+    <iframe id="player-frame" title="频道播放器" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe>
+  </div>
 </div>
 <script>
 (function () {
@@ -674,6 +713,49 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8p
 
   search.addEventListener('input', apply);
   apply();
+
+  var playerBase = document.body.getAttribute('data-player-base') || '';
+  var playerModal = document.getElementById('player-modal');
+  var playerFrame = document.getElementById('player-frame');
+  var playerTitle = document.getElementById('player-title');
+  var playerExternal = document.getElementById('player-external');
+  var lastPlayButton = null;
+
+  function closePlayer() {
+    if (!playerModal || playerModal.hidden) { return; }
+    playerModal.hidden = true;
+    playerFrame.src = 'about:blank';
+    document.body.style.overflow = '';
+    if (lastPlayButton) { lastPlayButton.focus(); }
+  }
+
+  function openPlayer(channel, button) {
+    if (!playerBase) {
+      window.alert('未配置 BOFANG_SERVER，无法打开播放器。');
+      return;
+    }
+    var url = playerBase + '#' + encodeURIComponent(channel);
+    lastPlayButton = button || null;
+    playerTitle.textContent = channel || '浏览器播放';
+    playerExternal.href = url;
+    playerFrame.src = url;
+    playerModal.hidden = false;
+    document.body.style.overflow = 'hidden';
+    var closeButton = playerModal.querySelector('.player-close');
+    if (closeButton) { closeButton.focus(); }
+  }
+
+  document.querySelectorAll('[data-play-channel]').forEach(function (button) {
+    button.addEventListener('click', function () {
+      openPlayer(button.getAttribute('data-play-channel'), button);
+    });
+  });
+  document.querySelectorAll('[data-close-player]').forEach(function (item) {
+    item.addEventListener('click', closePlayer);
+  });
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape') { closePlayer(); }
+  });
 })();
 </script>
 </body>
@@ -1263,6 +1345,15 @@ class IPTVService:
         except Exception as e:
             logging.error(f"压缩文件失败: {e}")
 
+    def _player_url(self):
+        """返回 rtp2httpd 内置播放器地址。"""
+        host = (self.config.BofangServer or '').strip()
+        if not host:
+            return ''
+        if '://' in host:
+            host = host.split('://', 1)[1]
+        return f'http://{host.rstrip("/")}:{self.config.LivePort}/player'
+
     def generate_index(self, channeldata, playlistdata):
         """生成 Web 首页，汇总播放列表、节目单和频道统计。"""
         file_path = os.path.join(self.config.web_path, 'index.html')
@@ -1319,6 +1410,12 @@ class IPTVService:
             '</div></div>'
         )
 
+        player_url = self._player_url()
+        player_link = (
+            f' · <a href="{html.escape(player_url)}" target="_blank" rel="noopener">打开浏览器播放器</a>'
+            if player_url else ''
+        )
+
         page = INDEX_TEMPLATE.substitute(
             updated=datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
             channel_count=len(channeldata),
@@ -1327,6 +1424,7 @@ class IPTVService:
             playlist_cards='\n'.join(cards),
             epg_card=epg_card,
             group_chips=group_chips,
+            player_link=player_link,
         )
 
         try:
@@ -1384,6 +1482,11 @@ class IPTVService:
                 groups.setdefault(channel[4], []).append(channel)
 
         total = sum(len(items) for items in groups.values())
+        player_url = self._player_url()
+        player_header_link = (
+            f'<a class="back" href="{html.escape(player_url)}" target="_blank" rel="noopener">打开播放器</a>'
+            if player_url else ''
+        )
         chips = [
             f'<button type="button" class="chip active" data-group="" aria-pressed="true">'
             f'全部<b>{total}</b></button>'
@@ -1395,7 +1498,10 @@ class IPTVService:
                 f'<button type="button" class="chip" data-group="{escaped}" aria-pressed="false">'
                 f'{escaped}<b>{len(channels)}</b></button>'
             )
-            rows = '\n'.join(self._render_channel_row(channel) for channel in channels)
+            rows = '\n'.join(
+                self._render_channel_row(channel, player_url)
+                for channel in channels
+            )
             sections.append(
                 f'<section class="group" data-group="{escaped}">'
                 f'<h2 class="group-head"><span>{escaped}</span><b>{len(channels)} 个频道</b></h2>'
@@ -1408,6 +1514,8 @@ class IPTVService:
             channel_count=total,
             group_chips=''.join(chips),
             group_sections='\n'.join(sections),
+            player_url=html.escape(player_url),
+            player_header_link=player_header_link,
         )
 
         file_path = os.path.join(channels_dir, 'index.html')
@@ -1521,7 +1629,7 @@ class IPTVService:
             '</a>'
         )
 
-    def _render_channel_row(self, channel):
+    def _render_channel_row(self, channel, player_url=''):
         """生成频道列表中的一行。"""
         _, _, channelname, user_channel_id, group_title, _, _ = channel
         user_channel_id = str(user_channel_id)
@@ -1532,8 +1640,17 @@ class IPTVService:
             f'{channelname} {user_channel_id} {number} {group_title}'.lower()
         )
         group_html = html.escape(group_title)
+        if player_url:
+            row_class = 'channel'
+            play_button = (
+                f'<button type="button" class="play" data-play-channel="{name_html}" '
+                f'aria-label="播放 {name_html}">播放</button>'
+            )
+        else:
+            row_class = 'channel no-player'
+            play_button = ''
         return (
-            f'<div class="channel" data-search="{search_html}" data-group="{group_html}">'
+            f'<div class="{row_class}" data-search="{search_html}" data-group="{group_html}">'
             f'<span class="num">{html.escape(number)}</span>'
             '<span class="thumb">'
             f'<img src="../logo/{html.escape(filename)}" alt="{name_html}" loading="lazy" decoding="async" '
@@ -1541,6 +1658,7 @@ class IPTVService:
             '<span class="thumb-placeholder">无</span>'
             '</span>'
             f'<span class="name" title="{name_html}">{name_html}</span>'
+            f'{play_button}'
             '</div>'
         )
 

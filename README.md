@@ -11,6 +11,7 @@ Docker 化的 IPTV 工具集，包含频道列表获取、节目单生成、Logo
 - **iptv.py** - 从 IPTV 服务器获取频道列表和节目单，生成多种 M3U 文件
 - **Web 首页** - 每次更新后生成播放列表导航页，支持一键复制链接和频道统计
 - **频道列表** - 按分组预览全部频道，支持搜索和筛选
+- **浏览器播放** - 频道列表点“播放”弹窗内嵌 rtp2httpd 播放器
 - **Logo 预览** - 自动生成频道 Logo 缩略图页，支持搜索和分组筛选
 - **getlogo.py** - 并发下载频道 Logo（5线程）
 - **rtspproxy.py** - RTSP 代理服务器，处理地址转换和流转发
@@ -76,6 +77,7 @@ docker compose up -d
 |------|------|------|
 | Web 首页 | http://your-ip:2000/ | 播放列表导航、频道统计和文件入口 |
 | 频道列表 | http://your-ip:2000/channels/ | 按分组浏览全部频道，支持搜索和筛选 |
+| 浏览器播放器 | http://BOFANG_SERVER:5140/player | rtp2httpd 内置播放器（需配置 M3U） |
 | 频道 Logo | http://your-ip:2000/logo/ | 缩略图预览、搜索和分组筛选 |
 | 组播源 | http://your-ip:2000/iptv.m3u | IGMP 组播地址 |
 | 组播转单播 | http://your-ip:2000/LanLive.m3u | 内网直播（组播转单播） |
@@ -88,7 +90,9 @@ docker compose up -d
 
 每次 `iptv.py` 执行完成后，会在 `output/lighttpd/root/index.html` 生成首页。页面汇总内网/外网直播与回看、组播源、节目单和频道 Logo 入口，显示频道数、节目数和分组统计，并提供一键复制链接。样式和脚本全部内联，不依赖外网资源，手机打开也能直接复制链接。
 
-`/channels/` 会生成频道列表页，按分组展示台号、频道名称和 Logo，支持按名称、台号搜索和按分组筛选。
+`/channels/` 会生成频道列表页，按分组展示台号、频道名称和 Logo，支持按名称、台号搜索和按分组筛选。每行的“播放”按钮会弹窗内嵌 rtp2httpd 的 `/player`，并带上 `#频道名` 直达对应频道；如果 iframe 被阻止，可点弹窗右上角的“新窗口打开”。
+
+播放器地址由 `BOFANG_SERVER` 和 `LIVE_PORT` 生成，所以需要 rtp2httpd 已配置好外部 M3U，例如把 rtp2httpd 的 `external-m3u` 指向 `http://服务器IP:2000/iptv.m3u`（直播）；带 `catchup-source` 的 M3U 才能回看。外网访问时 `BOFANG_SERVER` 也必须可达；如果启用了 `r2h-token`，需要自行把 token 加到播放器地址上。浏览器解码能力有限，E-AC3、HEVC 等编码可能黑屏或无声；外网 HTTPS 访问时，内嵌 HTTP 播放器会被浏览器拦截，需要给 rtp2httpd 配 HTTPS 反向代理。
 
 `/logo/` 还会生成独立的 Logo 预览页，以缩略图网格展示频道图标，支持按频道名称、台号搜索和按分组筛选；缺失的图标会显示占位。
 
@@ -215,6 +219,7 @@ heiptv/
 12. **缓存优化** - 播放列表和节目单使用 no-cache，Logo 允许缓存一天，更新后客户端能及时拿到新文件
 13. **Logo 预览** - `/logo/` 自动生成缩略图网格，支持搜索、分组筛选和缺图占位
 14. **频道列表** - `/channels/` 按分组展示全部频道，支持搜索和筛选
+15. **浏览器播放** - 频道列表可直接弹窗播放 rtp2httpd 流，支持 `#频道名` 直达
 
 ## 免责声明
 
