@@ -1,6 +1,6 @@
 # HEIPTV - 河北联通IPTV工具
 
-Docker 化的 IPTV 工具集，包含频道列表获取、节目单生成、Logo 下载、RTSP 代理等功能。
+Docker 化的 IPTV 工具集，包含频道列表获取、节目单生成、Logo 下载、Web 预览、浏览器播放和 RTSP 代理等功能。
 
 > 本项目基于恩山论坛帖子 [不要浪费家里免费的IPTV线路，回看真的很简单](https://www.right.com.cn/forum/thread-8438394-1-1.html) 中的 IPTV 获取器项目修改而来，原项目 Docker 镜像：`xinjiawei1/heiptv:4.1.38`
 >
@@ -71,6 +71,8 @@ docker compose up -d
 
 > 构建镜像默认使用阿里云 apt/pip 镜像。如果在海外网络构建，可以修改 `Dockerfile` 顶部的 `APT_MIRROR` 和 `PIP_INDEX_URL`。
 
+> 只更新 `iptv.py`、`getlogo.py` 时，复制到 `config/` 后 `docker compose restart` 即可；修改 `lighttpd.conf` 或 `Dockerfile` 需要 `docker compose build`。
+
 ### 6. 访问服务
 
 | 服务 | 地址 | 说明 |
@@ -86,15 +88,52 @@ docker compose up -d
 | 外网回看 | http://your-ip:2000/NetReplay.m3u | 外网回看 |
 | EPG 节目单 | http://your-ip:2000/PL.xml.gz | 节目单（gzip） |
 
-## Web 首页
+> Web 页面由 `iptv.py` 生成：容器启动时会立即执行一次，之后每天 01:00 / 13:00 更新。打开 `http://your-ip:2000/channels/`，点击频道“播放”即可测试 rtp2httpd 浏览器播放。
 
-每次 `iptv.py` 执行完成后，会在 `output/lighttpd/root/index.html` 生成首页。页面汇总内网/外网直播与回看、组播源、节目单和频道 Logo 入口，显示频道数、节目数和分组统计，并提供一键复制链接。样式和脚本全部内联，不依赖外网资源，手机打开也能直接复制链接。
+## Web 页面
 
-`/channels/` 会生成频道列表页，按分组展示台号、频道名称和 Logo，支持按名称、台号搜索和按分组筛选。每行的“播放”按钮会弹窗内嵌 rtp2httpd 的 `/player`，并带上 `#频道名` 直达对应频道；如果 iframe 被阻止，可点弹窗右上角的“新窗口打开”。
+所有页面都由 `iptv.py` 在每次更新后生成，样式和脚本全部内联，不依赖外网资源，桌面和手机都可以直接打开。
 
-播放器地址由 `BOFANG_SERVER` 和 `LIVE_PORT` 生成，所以需要 rtp2httpd 已配置好外部 M3U，例如把 rtp2httpd 的 `external-m3u` 指向 `http://服务器IP:2000/iptv.m3u`（直播）；带 `catchup-source` 的 M3U 才能回看。外网访问时 `BOFANG_SERVER` 也必须可达；如果启用了 `r2h-token`，需要自行把 token 加到播放器地址上。浏览器解码能力有限，E-AC3、HEVC 等编码可能黑屏或无声；外网 HTTPS 访问时，内嵌 HTTP 播放器会被浏览器拦截，需要给 rtp2httpd 配 HTTPS 反向代理。
+### 首页
 
-`/logo/` 还会生成独立的 Logo 预览页，以缩略图网格展示频道图标，支持按频道名称、台号搜索和按分组筛选；缺失的图标会显示占位。
+`output/lighttpd/root/index.html` 是播放列表导航页，汇总内网/外网直播与回看、组播源、节目单和频道 Logo 入口，显示频道数、节目数和分组统计，并提供一键复制链接。
+
+### 频道列表
+
+`/channels/` 按分组展示台号、频道名称和 Logo，支持按名称、台号搜索和按分组筛选。缺失 Logo 会显示占位。
+
+### 浏览器播放
+
+频道列表每行的“播放”按钮会打开弹窗，内嵌 rtp2httpd 的 `/player`，并带上 `#频道名` 直达对应频道；弹窗右上角还有“新窗口打开”，用于 iframe 被拦截时兜底。
+
+播放器地址由 `BOFANG_SERVER` 和 `LIVE_PORT` 生成，例如：
+
+```text
+http://192.168.1.101:5140/player
+```
+
+rtp2httpd 需要先配置频道来源，例如把外部 M3U 指向本站：
+
+```ini
+[global]
+external-m3u = http://服务器IP:2000/iptv.m3u
+external-m3u-update-interval = 3600
+```
+
+> rtp2httpd 所在设备需要安装 `curl`、`uclient-fetch` 或 `wget` 之一，并能访问本项目的 M3U 地址。
+
+`iptv.m3u` 包含直播地址和 EPG；需要回看时，播放列表还需要带 `catchup-source`。当前脚本还没有生成“直播 + 回看”合并的专用播放列表，回看需要另外配置带 `catchup-source` 的 M3U。
+
+注意事项：
+
+- iframe 被 rtp2httpd 的 `X-Frame-Options` 或浏览器策略拦截时，使用弹窗右上角“新窗口打开”。
+- 播放器依赖浏览器原生解码，E-AC3、HEVC 等编码可能无音频或黑屏；要全兼容需要转码。
+- 外网 HTTPS 页面不能内嵌 HTTP 播放器，需要给 rtp2httpd 配 HTTPS 反向代理；外网访问时 `BOFANG_SERVER` 也必须可达。
+- 如果 rtp2httpd 启用了 `r2h-token`，需要自行把 token 加到播放器地址上。
+
+### Logo 预览
+
+`/logo/` 是独立的 Logo 缩略图页，以网格展示频道图标，支持按频道名称、台号搜索和按分组筛选；缺失图标会显示占位。
 
 首页、频道列表和 Logo 预览页都是静态文件，文案和样式可以在 `iptv.py` 的 `INDEX_TEMPLATE`、`CHANNELS_TEMPLATE`、`LOGO_TEMPLATE` 中调整；修改后重新运行一次任务即可生效。
 
@@ -150,6 +189,9 @@ docker compose restart
 # 重新构建
 docker compose build && docker compose up -d
 
+# 手动重新生成页面和播放列表
+docker compose exec heiptv python3 /app/config/iptv.py
+
 # 停止服务
 docker compose down
 ```
@@ -174,8 +216,15 @@ heiptv/
 │   ├── iptv.py          # 脚本副本
 │   ├── getlogo.py       # 脚本副本
 │   ├── rtspproxy.py     # 脚本副本
-│   └── starttask.py     # 脚本副本
-├── output/              # 输出目录（挂载到容器 /app/output，包含 index.html）
+│   ├── starttask.py     # 脚本副本
+│   └── extract_auth.py  # 脚本副本
+├── output/              # 输出目录（挂载到容器 /app/output）
+│   └── lighttpd/root/
+│       ├── index.html   # Web 首页
+│       ├── channels/    # 频道列表页
+│       ├── logo/        # Logo 预览页和图标
+│       ├── *.m3u        # 播放列表
+│       └── PL.xml.gz    # EPG 节目单（同时生成 PL.xml）
 └── docs/                # 文档截图
 ```
 
@@ -194,11 +243,11 @@ heiptv/
 | `AREA_ID` | 区域 ID（自动提取） |
 | `USER_TOKEN_SERVICE` | 服务入口 Token（自动提取） |
 | `TEMP_KEY` | 临时密钥（自动提取） |
-| `LAN_SERVER` | 内网服务器地址（需手动修改） |
-| `BOFANG_SERVER` | 组播转单播服务器 IP（需手动修改） |
+| `LAN_SERVER` | 内网服务器地址（需手动修改，页面和 M3U 使用） |
+| `BOFANG_SERVER` | 组播转单播服务器 IP（需手动修改，同时用于浏览器播放器） |
 | `NET_SERVER` | 外网服务器域名（需手动修改） |
 | `WEB_PORT` | Web 服务端口，默认 2000 |
-| `LIVE_PORT` | 直播端口，默认 5140 |
+| `LIVE_PORT` | 直播端口，默认 5140（rtp2httpd 播放器同端口） |
 | `REPLAY_PORT` | 回看端口，默认 554 |
 
 ## 改进说明
@@ -215,8 +264,8 @@ heiptv/
 8. **镜像优化** - 使用 Ubuntu 22.04 基础镜像，脚本通过 volume 挂载便于更新
 9. **路径修复** - 修复了 `lighttps` 拼写错误为 `lighttpd`
 10. **Web 首页** - 每次更新后自动生成播放列表导航页，支持复制链接和频道统计
-11. **输出稳定性** - M3U、EPG 和首页改为临时文件写入后原子替换，更新期间不会读到半截文件
-12. **缓存优化** - 播放列表和节目单使用 no-cache，Logo 允许缓存一天，更新后客户端能及时拿到新文件
+11. **输出稳定性** - M3U、EPG 和 Web 页面改为临时文件写入后原子替换，更新期间不会读到半截文件
+12. **缓存优化** - 播放列表和节目单使用 no-cache，Logo 图片允许缓存一天，更新后客户端能及时拿到新文件
 13. **Logo 预览** - `/logo/` 自动生成缩略图网格，支持搜索、分组筛选和缺图占位
 14. **频道列表** - `/channels/` 按分组展示全部频道，支持搜索和筛选
 15. **浏览器播放** - 频道列表可直接弹窗播放 rtp2httpd 流，支持 `#频道名` 直达
