@@ -634,7 +634,7 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8p
 
   <section class="head">
     <h1>频道列表</h1>
-    <p class="lede">共 $channel_count 个频道，按分组整理。可以搜索频道名称或台号，也可以只看某一组。点击“播放”会在弹窗中打开 rtp2httpd 播放器。</p>
+    <p class="lede">共 $channel_count 个频道，按分组整理。可以搜索频道名称或台号，也可以只看某一组。点击“播放”会在弹窗中打开 rtp2httpd 播放器；回看请在播放器节目单里选择已播出的节目。</p>
   </section>
 
   <section class="toolbar" aria-label="筛选频道">
@@ -1460,15 +1460,15 @@ class IPTVService:
             logging.error(f"生成外网回看M3U文件失败: {e}")
 
     def generate_Rtp2httpdReplaym3u(self, channeldata):
-        """生成 rtp2httpd 专用回看 M3U：直播 RTP + 完整 RTSP catchup-source。"""
+        """生成 rtp2httpd 专用回看 M3U：主地址为 RTSP 回看源，catchup-source 提供时间参数。"""
         file_path = os.path.join(self.config.web_path, self.config.Rtp2httpdReplay_name)
         epg_url = f'http://{self.config.LanServer}:{self.config.WebPort}/{self.config.playlistgz}'
 
         try:
             with self._atomic_open(file_path) as f:
                 f.write(f'#EXTM3U name="河北联通IPTV" x-tvg-url="{epg_url}"\n')
-                for _, _, channelname, userchannelID, group_title, rtspurl, igmpurl in channeldata:
-                    if not rtspurl or not igmpurl:
+                for _, _, channelname, userchannelID, group_title, rtspurl, _ in channeldata:
+                    if not rtspurl:
                         continue
 
                     if not rtspurl.startswith('rtsp://'):
@@ -1488,7 +1488,8 @@ class IPTVService:
                         f'tvg-logo="{channellogo}" group-title="{group_title}" '
                         f'catchup="default" catchup-source="{catchup_source}",{channelname}\n'
                     )
-                    f.write(f'rtp://{igmpurl}\n')
+                    # rtp2httpd 会把这条 RTSP 主地址转换成 /rtsp/... 的 HTTP 流
+                    f.write(f'{rtspurl}\n')
             logging.info(f'rtp2httpd 回看 M3U 已生成：{file_path}')
         except Exception as e:
             logging.error(f'生成 rtp2httpd 回看 M3U 失败: {e}')
