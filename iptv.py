@@ -60,7 +60,7 @@ class Config:
     iptv_name = 'iptv.m3u'
     NetLive_name = 'NetLive.m3u'
     NetReplay_name = 'NetReplay.m3u'
-    Rtp2httpdReplay_name = 'Rtp2httpdReplay.m3u'
+    RtpReplay_name = 'RtpReplay.m3u'
 
     # 鉴权参数
     USER_ID = os.getenv('USER_ID', '')
@@ -2181,7 +2181,7 @@ class IPTVService:
         self.generate_iptvm3u(channeldata)
         self.generate_NetLivem3u(channeldata)
         self.generate_NetReplaym3u(channeldata)
-        self.generate_Rtp2httpdReplaym3u(channeldata)
+        self.generate_RtpReplaym3u(channeldata)
 
         # 生成节目单文件
         self.generate_playlist(playlistdata)
@@ -2275,9 +2275,9 @@ class IPTVService:
         except Exception as e:
             logging.error(f"生成外网回看M3U文件失败: {e}")
 
-    def generate_Rtp2httpdReplaym3u(self, channeldata):
+    def generate_RtpReplaym3u(self, channeldata):
         """生成 rtp2httpd 专用回看 M3U：主地址为 RTSP 回看源，catchup-source 提供时间参数。"""
-        file_path = os.path.join(self.config.web_path, self.config.Rtp2httpdReplay_name)
+        file_path = os.path.join(self.config.web_path, self.config.RtpReplay_name)
         epg_url = f'http://{self.config.LanServer}:{self.config.WebPort}/{self.config.playlistgz}'
 
         try:
@@ -2456,7 +2456,7 @@ class IPTVService:
             (self.config.LanReplay_name, '内网回看'),
             (self.config.NetLive_name, '外网直播'),
             (self.config.NetReplay_name, '外网回看'),
-            (self.config.Rtp2httpdReplay_name, 'rtp2httpd 回看'),
+            (self.config.RtpReplay_name, 'rtp2httpd 回看'),
             (self.config.iptv_name, '组播源'),
         ]
         options_html = ''.join(
@@ -2510,7 +2510,7 @@ class IPTVService:
             self.config.LanReplay_name,
             self.config.NetLive_name,
             self.config.NetReplay_name,
-            self.config.Rtp2httpdReplay_name,
+            self.config.RtpReplay_name,
             self.config.iptv_name,
             self.config.playlistgz,
         ):
@@ -2543,8 +2543,9 @@ class IPTVService:
             self.config.LanReplay_name,
             self.config.NetLive_name,
             self.config.NetReplay_name,
-            self.config.Rtp2httpdReplay_name,
+            self.config.RtpReplay_name,
             self.config.iptv_name,
+            'Rtp2httpdReplay.m3u',  # 旧版本文件名，避免残留文件被当成自定义列表
         }
         try:
             names = os.listdir(self.config.web_path)
@@ -2592,7 +2593,7 @@ class IPTVService:
             ),
             self._render_playlist_card(
                 'rtp2httpd 回看', 'RTSP 回看专用列表，适配 rtp2httpd 播放器。',
-                self.config.Rtp2httpdReplay_name, '回看', 'red'
+                self.config.RtpReplay_name, '回看', 'red'
             ),
         ]
         for name in self._custom_playlist_names():
@@ -2731,7 +2732,7 @@ class IPTVService:
             (self.config.LanReplay_name, '内网回看'),
             (self.config.NetLive_name, '外网直播'),
             (self.config.NetReplay_name, '外网回看'),
-            (self.config.Rtp2httpdReplay_name, 'rtp2httpd 回看'),
+            (self.config.RtpReplay_name, 'rtp2httpd 回看'),
             (self.config.iptv_name, '组播源'),
         ]
         for name in self._custom_playlist_names():
@@ -3008,7 +3009,7 @@ def main():
         logging.info(f"  - 内网直播: {os.path.join(config.web_path, config.LanLive_name)}")
         logging.info(f"  - 外网直播: {os.path.join(config.web_path, config.NetLive_name)}")
         logging.info(f"  - 外网回看: {os.path.join(config.web_path, config.NetReplay_name)}")
-        logging.info(f"  - rtp2httpd 回看: {os.path.join(config.web_path, config.Rtp2httpdReplay_name)}")
+        logging.info(f"  - rtp2httpd 回看: {os.path.join(config.web_path, config.RtpReplay_name)}")
         logging.info(f"  - 我的频道首页: {os.path.join(config.web_path, 'index.html')}")
         logging.info(f"  - 播放列表管理页: {os.path.join(config.web_path, 'sources.html')}")
         logging.info(f"  - Logo 预览页: {os.path.join(config.web_path, 'logo', 'index.html')}")
