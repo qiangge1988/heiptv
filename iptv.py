@@ -7,6 +7,7 @@ import os
 import shutil
 import logging
 import html
+import json
 import string
 import tempfile
 from collections import Counter
@@ -50,6 +51,7 @@ class Config:
     web_path = os.getenv('WEB_PATH', r'/app/output/lighttpd/root/').replace('/lighttps/', '/lighttpd/')
     playlist = 'PL.xml'
     playlistgz = 'PL.xml.gz'
+    status_name = 'status.json'
 
     # 输出文件配置
     LanReplay_name = 'LanReplay.m3u'
@@ -124,6 +126,8 @@ button { font: inherit; }
 .brand .word { font-size: 15px; }
 .brand .cn { font-size: 12px; font-weight: 500; color: var(--muted); letter-spacing: .08em; }
 .status { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.status a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.status a:hover { color: var(--ink); border-color: var(--ink); }
 .status i { width: 7px; height: 7px; border-radius: 50%; background: var(--teal); box-shadow: 0 0 0 3px rgba(47, 143, 107, .14); }
 
 .hero { padding: 54px 0 36px; border-bottom: 1px solid var(--line); }
@@ -224,12 +228,12 @@ footer a { text-decoration-color: var(--line); text-underline-offset: 3px; }
 <div class="wrap">
   <header class="top">
     <div class="brand"><span class="word">HEIPTV</span><span class="cn">河北联通 IPTV</span></div>
-    <div class="status"><i aria-hidden="true"></i>更新于 $updated</div>
+    <div class="status"><a href="./">← 我的频道</a><i aria-hidden="true"></i>更新于 $updated</div>
   </header>
 
   <section class="hero">
-    <h1>直播、回看和节目单，<br class="mobile-only">从这里取。</h1>
-    <p class="lede">页面在每次更新任务完成后自动重建，下面的链接始终指向最新生成的文件。把 M3U 地址添加到播放器即可使用。</p>
+    <h1>播放列表与订阅入口</h1>
+    <p class="lede">内网/外网直播、回看、组播源和节目单都在这里；把 M3U 地址添加到播放器即可使用。</p>
     <ul class="figures">
       <li><b>$channel_count</b> 个频道</li>
       <li><b>$program_count</b> 条节目</li>
@@ -938,6 +942,700 @@ footer a { text-decoration-color: var(--line); text-underline-offset: 3px; }
 </html>
 """)
 
+# “我的频道”仪表盘模板。
+DASHBOARD_TEMPLATE = string.Template("""<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>我的频道 · HEIPTV</title>
+<script>
+(function () {
+  try {
+    var pref = localStorage.getItem('heiptv-theme');
+    var dark = pref === 'dark' || (!pref && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  } catch (e) {}
+})();
+</script>
+<style>
+:root {
+  --bg: #f4f5f7;
+  --surface: #ffffff;
+  --surface-soft: #f7f8fa;
+  --surface-muted: #eef1f4;
+  --ink: #171a1f;
+  --text: #2b3038;
+  --muted: #6b7280;
+  --subtle: #9aa3ad;
+  --line: #e4e7eb;
+  --line-strong: #cfd5dc;
+  --on-ink: #ffffff;
+  --blue: #1890ff;
+  --blue-soft: #e6f4ff;
+  --success: #16a34a;
+  --success-soft: #e8f7ee;
+  --danger: #dc2626;
+  --danger-soft: #fef2f2;
+  --warning: #d97706;
+  --radius: 10px;
+  --shadow: 0 8px 26px rgba(17, 24, 39, .08);
+  --mono: "SFMono-Regular", "Cascadia Code", "Roboto Mono", Consolas, "Liberation Mono", monospace;
+}
+[data-theme="dark"] {
+  --bg: #101418;
+  --surface: #191f25;
+  --surface-soft: #20272e;
+  --surface-muted: #252d35;
+  --ink: #f1f5f8;
+  --text: #d8e0e7;
+  --muted: #9ba8b4;
+  --subtle: #73808c;
+  --line: #2b353e;
+  --line-strong: #3a4650;
+  --on-ink: #101418;
+  --blue: #5aa9ff;
+  --blue-soft: #142a3e;
+  --success: #46d18a;
+  --success-soft: #123224;
+  --danger: #ff7b7b;
+  --danger-soft: #35191b;
+  --warning: #f5b34c;
+  --shadow: 0 8px 26px rgba(0, 0, 0, .35);
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  font-size: 14px;
+  line-height: 1.55;
+}
+a { color: inherit; }
+button, input, select { font: inherit; }
+button { -webkit-tap-highlight-color: transparent; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+.app-header {
+  position: sticky; top: 0; z-index: 30;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.header-inner {
+  max-width: 1680px; margin: 0 auto; min-height: 64px; padding: 0 24px;
+  display: flex; align-items: center; gap: 22px;
+}
+.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; flex-shrink: 0; }
+.brand-icon {
+  width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 9px; background: var(--ink); color: var(--on-ink); font-size: 14px;
+}
+.brand-name { display: flex; flex-direction: column; font-size: 15px; font-weight: 700; letter-spacing: .04em; line-height: 1.15; }
+.brand-name small { color: var(--muted); font-size: 10px; font-weight: 500; letter-spacing: .08em; margin-top: 3px; }
+.tabs { display: flex; align-items: center; gap: 4px; flex: 1; overflow-x: auto; scrollbar-width: none; }
+.tabs::-webkit-scrollbar { display: none; }
+.tab {
+  flex-shrink: 0; padding: 8px 14px; border: 0; border-radius: 999px; background: transparent;
+  color: var(--muted); font-size: 13px; font-weight: 500; text-decoration: none; cursor: pointer; white-space: nowrap;
+}
+.tab:hover { color: var(--ink); background: var(--surface-soft); }
+.tab.active { color: var(--on-ink); background: var(--ink); }
+.header-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.status-chip { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; white-space: nowrap; }
+.status-chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--success); }
+.status-chip.offline i { background: var(--subtle); }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 34px; padding: 0 12px;
+  border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface); color: var(--ink);
+  font-size: 12px; font-weight: 500; text-decoration: none; cursor: pointer;
+}
+.btn:hover { border-color: var(--ink); }
+.btn.primary { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
+.btn.primary:hover { opacity: .88; }
+.btn[disabled] { opacity: .5; cursor: not-allowed; }
+.icon-btn { width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); cursor: pointer; }
+.icon-btn:hover { border-color: var(--ink); }
+.link-btn { border: 0; background: transparent; color: var(--muted); padding: 0; cursor: pointer; font-size: inherit; text-decoration: underline; text-underline-offset: 3px; }
+
+.app-body { max-width: 1680px; margin: 0 auto; padding: 20px 24px 32px; display: grid; grid-template-columns: 248px minmax(0, 1fr); gap: 18px; align-items: start; }
+.sidebar { position: sticky; top: 84px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 12px; max-height: calc(100vh - 104px); display: flex; flex-direction: column; }
+.sidebar-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 0 4px 10px; }
+.sidebar-head h2 { margin: 0; font-size: 14px; font-weight: 700; }
+.sidebar-head span { color: var(--subtle); font-size: 11px; }
+.search-box { display: flex; align-items: center; gap: 7px; margin: 0 4px 10px; padding: 0 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-soft); }
+.search-box svg { width: 14px; height: 14px; fill: none; stroke: var(--subtle); stroke-width: 1.8; flex-shrink: 0; }
+.search-box input { width: 100%; height: 34px; border: 0; outline: 0; background: transparent; color: var(--text); font-size: 12px; }
+.group-list { overflow-y: auto; padding: 2px 0; }
+.group-item { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 13px; text-align: left; cursor: pointer; }
+.group-item:hover { background: var(--surface-soft); color: var(--ink); }
+.group-item.active { background: var(--ink); color: var(--on-ink); }
+.group-item b { font-family: var(--mono); font-size: 11px; font-weight: 500; opacity: .8; }
+.sidebar-foot { display: flex; flex-wrap: wrap; gap: 8px 12px; padding: 12px 4px 0; margin-top: auto; border-top: 1px solid var(--line); }
+.sidebar-foot a { color: var(--muted); font-size: 11px; text-decoration: none; }
+.sidebar-foot a:hover { color: var(--ink); }
+
+.content { min-width: 0; }
+.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 4px 2px 16px; }
+.page-head h1 { margin: 0; font-size: 25px; line-height: 1.25; letter-spacing: -.02em; }
+.page-head h1 span { color: var(--muted); font-size: 14px; font-weight: 500; }
+.page-head p { margin: 6px 0 0; color: var(--muted); font-size: 12px; max-width: 72em; }
+.page-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.subscription-bar { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; display: grid; gap: 8px; }
+.subscription-row { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.subscription-row label { width: 72px; flex-shrink: 0; color: var(--muted); font-size: 12px; }
+.subscription-row select { width: 128px; flex-shrink: 0; height: 34px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-soft); color: var(--text); padding: 0 8px; font-size: 12px; }
+.subscription-row input { flex: 1; min-width: 0; height: 34px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-soft); color: var(--muted); padding: 0 10px; font-family: var(--mono); font-size: 11px; }
+.channels-section { padding-top: 18px; }
+.list-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.list-head h2 { margin: 0; font-size: 17px; }
+.list-head span { color: var(--muted); font-size: 12px; }
+.channel-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.channel-card { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 11px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+.channel-card[hidden] { display: none; }
+.channel-card:hover { border-color: var(--line-strong); }
+.channel-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); flex-shrink: 0; }
+.channel-dot.off { background: var(--subtle); opacity: .55; }
+.channel-logo { width: 48px; height: 34px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 4px; }
+.channel-logo img { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; }
+.logo-empty { display: none; color: var(--subtle); font-size: 10px; }
+.channel-logo.missing img { display: none; }
+.channel-logo.missing .logo-empty { display: block; }
+.channel-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
+.channel-name { overflow: hidden; color: var(--ink); font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.channel-meta { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--subtle); font-size: 10px; }
+.channel-tag { overflow: hidden; padding: 1px 5px; border: 1px solid var(--line); border-radius: 3px; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+.channel-num { font-family: var(--mono); }
+.play-btn { flex-shrink: 0; min-height: 29px; padding: 0 9px; border: 1px solid var(--line-strong); border-radius: 5px; background: var(--surface); color: var(--ink); font-size: 11px; font-weight: 500; cursor: pointer; }
+.play-btn:hover { background: var(--ink); color: var(--on-ink); border-color: var(--ink); }
+.play-btn[disabled] { opacity: .45; cursor: not-allowed; }
+.empty { margin: 30px 0; padding: 34px; border: 1px dashed var(--line-strong); border-radius: var(--radius); color: var(--muted); text-align: center; font-size: 13px; }
+.empty[hidden] { display: none; }
+.app-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 18px; margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--subtle); font-size: 11px; }
+
+.player-modal, .modal { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 18px; }
+.player-modal[hidden], .modal[hidden] { display: none; }
+.player-backdrop, .modal-backdrop { position: absolute; inset: 0; background: rgba(12, 17, 22, .72); }
+.player-dialog { position: relative; display: flex; flex-direction: column; width: min(1100px, 100%); height: min(720px, 100%); overflow: hidden; background: #0a0f13; border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--shadow); }
+.player-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; background: var(--surface); color: var(--ink); font-size: 12px; }
+.player-actions { display: flex; align-items: center; gap: 12px; }
+.player-external { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.player-external:hover { color: var(--ink); border-color: var(--ink); }
+.player-close, .modal-close { border: 0; background: transparent; color: inherit; font-size: 22px; line-height: 1; cursor: pointer; padding: 0 2px; }
+#player-frame { flex: 1; width: 100%; border: 0; background: #000; }
+.modal-card { position: relative; width: min(900px, 100%); max-height: min(86vh, 900px); overflow: auto; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--shadow); }
+.modal-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.modal-head h2 { margin: 0; font-size: 17px; }
+.settings-body { padding: 16px 18px 20px; display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.setting-block { padding: 13px 14px; background: var(--surface-soft); border: 1px solid var(--line); border-radius: 8px; }
+.setting-block.wide { grid-column: 1 / -1; }
+.setting-block h3 { margin: 0 0 8px; font-size: 13px; }
+.setting-block p, .setting-block .hint { margin: 6px 0; color: var(--muted); font-size: 11px; }
+.setting-block input { width: 100%; height: 34px; margin: 4px 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); padding: 0 9px; font-size: 12px; }
+.task-status { min-height: 34px; margin-bottom: 8px; color: var(--muted); font-size: 12px; }
+.config-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.config-table th, .config-table td { padding: 5px 7px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.config-table th { width: 180px; color: var(--muted); font-weight: 500; }
+.config-table td { color: var(--text); font-family: var(--mono); font-size: 11px; word-break: break-all; }
+.log-actions { margin-bottom: 8px; }
+.log-output { max-height: 300px; overflow: auto; margin: 0; padding: 10px; background: #0b1218; color: #dbe7ee; border-radius: 6px; font-family: var(--mono); font-size: 11px; line-height: 1.6; white-space: pre-wrap; }
+.about-body { padding: 18px; color: var(--muted); font-size: 13px; line-height: 1.8; }
+.about-body h3 { color: var(--ink); margin: 16px 0 6px; font-size: 14px; }
+.about-body h3:first-child { margin-top: 0; }
+.about-body a { color: var(--blue); }
+.toast { position: fixed; left: 50%; bottom: 26px; z-index: 80; transform: translateX(-50%); padding: 9px 16px; background: var(--ink); color: var(--on-ink); border-radius: 999px; font-size: 12px; box-shadow: var(--shadow); }
+.toast[hidden] { display: none; }
+
+@media (max-width: 1180px) {
+  .channel-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  .header-inner { flex-wrap: wrap; gap: 10px; padding: 10px 16px; }
+  .tabs { order: 3; flex-basis: 100%; }
+  .app-body { padding: 14px 16px 24px; grid-template-columns: 1fr; }
+  .sidebar { position: static; max-height: none; }
+  .group-list { display: flex; flex-wrap: wrap; gap: 4px; overflow: visible; }
+  .group-item { width: auto; }
+  .sidebar-foot { margin-top: 0; }
+  .status-chip { display: none; }
+}
+@media (max-width: 640px) {
+  .page-head { flex-direction: column; }
+  .page-head h1 { font-size: 22px; }
+  .subscription-row { flex-wrap: wrap; }
+  .subscription-row label { width: 100%; }
+  .subscription-row select { width: 100%; }
+  .subscription-row input { flex-basis: calc(100% - 60px); }
+  .channel-grid { grid-template-columns: 1fr; }
+  .settings-body { grid-template-columns: 1fr; }
+  .setting-block.wide { grid-column: auto; }
+  .modal { padding: 0; }
+  .modal-card { max-height: 100vh; border-radius: 0; }
+  .player-modal { padding: 0; }
+  .player-dialog { width: 100%; height: 100%; border-radius: 0; }
+  .header-actions .btn.primary { padding: 0 9px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}
+</style>
+</head>
+<body data-player-base="$player_base">
+<header class="app-header">
+  <div class="header-inner">
+    <a class="brand" href="./" aria-label="HEIPTV 首页">
+      <span class="brand-icon" aria-hidden="true">▶</span>
+      <span class="brand-name">HEIPTV<small>河北联通 IPTV</small></span>
+    </a>
+    <nav class="tabs" aria-label="主导航">
+      <a class="tab active" href="./">我的频道</a>
+      <a class="tab" href="sources.html">播放列表</a>
+      <a class="tab" href="logo/">频道 Logo</a>
+      <button class="tab" type="button" data-open-settings>设置</button>
+      <button class="tab" type="button" data-open-about>关于</button>
+    </nav>
+    <div class="header-actions">
+      <span class="status-chip" id="status-chip" title="最近一次生成时间"><i></i><span id="status-text">更新于 $updated</span></span>
+      <button class="icon-btn" id="theme-toggle" type="button" aria-label="切换浅色/深色主题" title="切换主题">◐</button>
+      $player_button
+      <button class="btn primary" id="refresh-btn" type="button">立即刷新</button>
+    </div>
+  </div>
+</header>
+
+<div class="app-body">
+  <aside class="sidebar">
+    <div class="sidebar-head"><h2>频道分组</h2><span>$group_count 组</span></div>
+    <label class="search-box">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+      <input id="channel-search" type="search" placeholder="搜索频道名或台号" autocomplete="off">
+    </label>
+    <div class="group-list" id="group-list">
+      <button class="group-item active" type="button" data-group=""><span>全部频道</span><b>$channel_count</b></button>
+      $group_items
+    </div>
+    <div class="sidebar-foot">
+      <a href="sources.html">管理播放列表</a>
+      <a href="logo/">Logo 预览</a>
+      <a href="playlists.html">M3U 文本</a>
+    </div>
+  </aside>
+
+  <main class="content">
+    <section class="page-head">
+      <div>
+        <h1>我的频道 <span id="visible-count">（$channel_count）</span></h1>
+        <p>共 $channel_count 个频道，$program_count 条节目单记录。点击频道“播放”打开 rtp2httpd 播放器；回看请在播放器节目单里选择已播出节目。</p>
+      </div>
+      <div class="page-actions">
+        <button class="btn" type="button" data-open-settings>状态 / 设置</button>
+      </div>
+    </section>
+
+    <section class="subscription-bar" aria-label="订阅地址">
+      <div class="subscription-row">
+        <label for="m3u-select">订阅地址</label>
+        <select id="m3u-select">$m3u_options</select>
+        <input id="m3u-url" type="text" readonly value="$primary_m3u">
+        <button class="btn" type="button" data-copy-input="m3u-url">复制</button>
+      </div>
+      <div class="subscription-row">
+        <label for="epg-url">EPG 节目单</label>
+        <input id="epg-url" type="text" readonly value="$epg_url">
+        <button class="btn" type="button" data-copy-input="epg-url">复制</button>
+      </div>
+    </section>
+
+    <section class="channels-section" aria-live="polite">
+      <div class="list-head"><h2 id="active-group-title">全部频道</h2><span id="list-count">$channel_count 个频道</span></div>
+      <div class="channel-grid" id="channel-grid">
+        $channel_cards
+      </div>
+      <p class="empty" id="empty" hidden>没有匹配的频道。</p>
+    </section>
+
+    <footer class="app-footer">
+      <span>页面生成于 $updated</span>
+      <span><button class="link-btn" type="button" data-open-about>关于 HEIPTV</button></span>
+    </footer>
+  </main>
+</div>
+
+<div class="player-modal" id="player-modal" hidden>
+  <div class="player-backdrop" data-close-player></div>
+  <div class="player-dialog" role="dialog" aria-modal="true" aria-labelledby="player-title">
+    <div class="player-bar">
+      <span id="player-title">浏览器播放</span>
+      <div class="player-actions">
+        <a class="player-external" id="player-external" href="#" target="_blank" rel="noopener">新窗口打开</a>
+        <button type="button" class="player-close" data-close-player aria-label="关闭播放器">×</button>
+      </div>
+    </div>
+    <iframe id="player-frame" title="频道播放器" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe>
+  </div>
+</div>
+
+<div class="modal" id="settings-modal" hidden>
+  <div class="modal-backdrop" data-close-modal></div>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal-head"><h2 id="settings-title">设置与管理</h2><button type="button" class="modal-close" data-close-modal aria-label="关闭">×</button></div>
+    <div class="settings-body">
+      <section class="setting-block">
+        <h3>任务状态</h3>
+        <div class="task-status" id="task-status">正在读取…</div>
+        <button class="btn primary" type="button" id="settings-refresh">立即刷新</button>
+      </section>
+      <section class="setting-block">
+        <h3>管理令牌</h3>
+        <p class="hint">在 .env 设置 ADMIN_TOKEN 并重启容器后，刷新和日志接口需要此令牌。令牌只保存在当前浏览器会话。</p>
+        <input id="admin-token" type="password" autocomplete="off" placeholder="ADMIN_TOKEN">
+        <button class="btn" type="button" id="save-token">保存令牌</button>
+      </section>
+      <section class="setting-block wide">
+        <h3>配置</h3>
+        <div id="config-table" class="config-table">正在读取…</div>
+      </section>
+      <section class="setting-block wide">
+        <h3>日志</h3>
+        <div class="log-actions"><button class="btn" type="button" id="load-logs">加载最近日志</button></div>
+        <pre class="log-output" id="log-output" hidden></pre>
+      </section>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="about-modal" hidden>
+  <div class="modal-backdrop" data-close-modal></div>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="about-title">
+    <div class="modal-head"><h2 id="about-title">关于 HEIPTV</h2><button type="button" class="modal-close" data-close-modal aria-label="关闭">×</button></div>
+    <div class="about-body">
+      <p>HEIPTV 是一个自托管的河北联通 IPTV 工具集：获取频道与节目单，生成 M3U 和 EPG，提供频道预览和浏览器播放。</p>
+      <h3>浏览器播放</h3>
+      <p>播放器使用 rtp2httpd 的 <code>/player</code>，回看需要在播放器节目单里选择已播出节目。</p>
+      <h3>数据与隐私</h3>
+      <p>频道和回看地址可能包含运营商鉴权参数，请仅在授权范围内使用，不要把生成的 M3U 公开到外网。</p>
+      <h3>项目</h3>
+      <p><a href="https://github.com/stackia/rtp2httpd" target="_blank" rel="noopener">rtp2httpd</a> · MIT License</p>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<script>
+(function () {
+  var playerBase = document.body.getAttribute('data-player-base') || '';
+  var cards = Array.prototype.slice.call(document.querySelectorAll('.channel-card'));
+  var groupButtons = Array.prototype.slice.call(document.querySelectorAll('.group-item'));
+  var searchInput = document.getElementById('channel-search');
+  var activeGroup = '';
+  var activeLabel = '全部频道';
+
+  function applyFilter() {
+    var query = (searchInput.value || '').trim().toLowerCase();
+    var shown = 0;
+    cards.forEach(function (card) {
+      var matchGroup = !activeGroup || card.getAttribute('data-group') === activeGroup;
+      var matchQuery = !query || (card.getAttribute('data-search') || '').indexOf(query) !== -1;
+      var show = matchGroup && matchQuery;
+      card.hidden = !show;
+      if (show) { shown += 1; }
+    });
+    document.getElementById('visible-count').textContent = '（' + shown + '）';
+    document.getElementById('list-count').textContent = shown + ' 个频道';
+    document.getElementById('active-group-title').textContent = activeLabel;
+    document.getElementById('empty').hidden = shown !== 0;
+  }
+
+  groupButtons.forEach(function (button) {
+    button.addEventListener('click', function () {
+      groupButtons.forEach(function (item) { item.classList.remove('active'); });
+      button.classList.add('active');
+      activeGroup = button.getAttribute('data-group') || '';
+      var labelNode = button.querySelector('span');
+      activeLabel = labelNode ? labelNode.textContent : '全部频道';
+      applyFilter();
+    });
+  });
+  searchInput.addEventListener('input', applyFilter);
+  applyFilter();
+
+  var toastTimer = null;
+  function toast(message) {
+    var node = document.getElementById('toast');
+    node.textContent = message;
+    node.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { node.hidden = true; }, 2200);
+  }
+
+  function fallbackCopy(value) {
+    var area = document.createElement('textarea');
+    area.value = value;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    try { document.execCommand('copy'); } finally { area.remove(); }
+  }
+
+  function copyValue(value, button) {
+    var absolute = new URL(value, window.location.href).href;
+    var done = function () {
+      toast('已复制：' + absolute);
+      if (button) {
+        var original = button.textContent;
+        button.textContent = '已复制';
+        setTimeout(function () { button.textContent = original; }, 1400);
+      }
+    };
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(absolute).then(done, function () { fallbackCopy(absolute); done(); });
+    } else {
+      fallbackCopy(absolute);
+      done();
+    }
+  }
+
+  var m3uSelect = document.getElementById('m3u-select');
+  var m3uInput = document.getElementById('m3u-url');
+  if (m3uSelect && m3uInput) {
+    m3uSelect.addEventListener('change', function () {
+      m3uInput.value = m3uSelect.value;
+    });
+  }
+  document.querySelectorAll('[data-copy-input]').forEach(function (button) {
+    button.addEventListener('click', function () {
+      var input = document.getElementById(button.getAttribute('data-copy-input'));
+      if (input) { copyValue(input.value, button); }
+    });
+  });
+
+  var themeToggle = document.getElementById('theme-toggle');
+  function updateThemeButton() {
+    var dark = document.documentElement.getAttribute('data-theme') === 'dark';
+    themeToggle.setAttribute('aria-label', dark ? '切换到浅色主题' : '切换到深色主题');
+    themeToggle.textContent = dark ? '☀' : '◐';
+  }
+  themeToggle.addEventListener('click', function () {
+    var next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    try { localStorage.setItem('heiptv-theme', next); } catch (e) {}
+    updateThemeButton();
+  });
+  updateThemeButton();
+
+  function openModal(id) {
+    document.getElementById(id).hidden = false;
+    document.body.style.overflow = 'hidden';
+    if (id === 'settings-modal') { loadStatus(); loadConfig(); }
+  }
+  function closeModals() {
+    document.querySelectorAll('.modal').forEach(function (node) { node.hidden = true; });
+    document.body.style.overflow = '';
+  }
+  document.querySelectorAll('[data-open-settings]').forEach(function (button) {
+    button.addEventListener('click', function () { openModal('settings-modal'); });
+  });
+  document.querySelectorAll('[data-open-about]').forEach(function (button) {
+    button.addEventListener('click', function () { openModal('about-modal'); });
+  });
+  document.querySelectorAll('[data-close-modal]').forEach(function (node) {
+    node.addEventListener('click', closeModals);
+  });
+
+  var playerModal = document.getElementById('player-modal');
+  var playerFrame = document.getElementById('player-frame');
+  var playerTitle = document.getElementById('player-title');
+  var playerExternal = document.getElementById('player-external');
+  var lastPlayButton = null;
+  function closePlayer() {
+    if (!playerModal || playerModal.hidden) { return; }
+    playerModal.hidden = true;
+    playerFrame.src = 'about:blank';
+    document.body.style.overflow = '';
+    if (lastPlayButton) { lastPlayButton.focus(); }
+  }
+  function openPlayer(channel, button) {
+    if (!playerBase) { toast('未配置 BOFANG_SERVER，无法打开播放器'); return; }
+    var url = playerBase + '#' + encodeURIComponent(channel);
+    lastPlayButton = button || null;
+    playerTitle.textContent = channel;
+    playerExternal.href = url;
+    playerFrame.src = url;
+    playerModal.hidden = false;
+    document.body.style.overflow = 'hidden';
+    var closeButton = playerModal.querySelector('.player-close');
+    if (closeButton) { closeButton.focus(); }
+  }
+  document.querySelectorAll('[data-play-channel]').forEach(function (button) {
+    button.addEventListener('click', function () {
+      openPlayer(button.getAttribute('data-play-channel'), button);
+    });
+  });
+  document.querySelectorAll('[data-close-player]').forEach(function (node) {
+    node.addEventListener('click', closePlayer);
+  });
+  document.addEventListener('keydown', function (event) {
+    if (event.key !== 'Escape') { return; }
+    if (!playerModal.hidden) { closePlayer(); }
+    else { closeModals(); }
+  });
+
+  function getToken() {
+    try { return sessionStorage.getItem('heiptv-admin-token') || ''; } catch (e) { return ''; }
+  }
+  function setToken(value) {
+    try {
+      if (value) { sessionStorage.setItem('heiptv-admin-token', value); }
+      else { sessionStorage.removeItem('heiptv-admin-token'); }
+    } catch (e) {}
+  }
+  async function api(path, options) {
+    options = options || {};
+    var headers = options.headers || {};
+    var token = getToken();
+    if (token) { headers['X-Admin-Token'] = token; }
+    options.headers = headers;
+    options.cache = 'no-store';
+    var response = await fetch(path, options);
+    var data = null;
+    try { data = await response.json(); } catch (e) {}
+    if (!response.ok) {
+      var error = new Error((data && data.error) || ('HTTP ' + response.status));
+      error.status = response.status;
+      throw error;
+    }
+    return data || {};
+  }
+
+  var statusPoll = null;
+  async function loadStatus() {
+    try {
+      var status = await api('/api/status?t=' + Date.now());
+      var chip = document.getElementById('status-chip');
+      chip.classList.remove('offline');
+      var text = status.updated ? '更新于 ' + status.updated : '页面已生成';
+      if (status.running && (status.running.iptv || status.running.logo)) {
+        text = status.running.iptv ? '正在刷新频道…' : '正在下载 Logo…';
+      }
+      document.getElementById('status-text').textContent = text;
+      var running = !!(status.running && (status.running.iptv || status.running.logo));
+      document.getElementById('refresh-btn').disabled = running;
+      document.getElementById('settings-refresh').disabled = running;
+      var task = document.getElementById('task-status');
+      if (task) {
+        task.textContent = running ? '任务运行中，请稍候…' : '空闲 · 最近生成 ' + (status.updated || '未知');
+      }
+      return status;
+    } catch (error) {
+      var chip = document.getElementById('status-chip');
+      chip.classList.add('offline');
+      document.getElementById('status-text').textContent = '管理服务未连接';
+      var task = document.getElementById('task-status');
+      if (task) { task.textContent = '管理服务未连接，请确认 admin 服务已启动。'; }
+      return null;
+    }
+  }
+
+  async function startRefresh() {
+    try {
+      document.getElementById('refresh-btn').disabled = true;
+      await api('/api/refresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}'
+      });
+      toast('刷新任务已启动');
+      if (statusPoll) { clearInterval(statusPoll); }
+      statusPoll = setInterval(async function () {
+        var status = await loadStatus();
+        if (status && !(status.running && (status.running.iptv || status.running.logo))) {
+          clearInterval(statusPoll);
+          statusPoll = null;
+          toast('刷新完成，正在重新加载页面');
+          setTimeout(function () { window.location.reload(); }, 900);
+        }
+      }, 3000);
+    } catch (error) {
+      document.getElementById('refresh-btn').disabled = false;
+      if (error.status === 401 || error.status === 403) {
+        openModal('settings-modal');
+        toast('需要管理令牌，请在设置里填写 ADMIN_TOKEN');
+      } else if (error.status === 409) {
+        toast('已有刷新任务在运行');
+      } else {
+        toast('刷新失败：' + error.message);
+      }
+    }
+  }
+  document.getElementById('refresh-btn').addEventListener('click', startRefresh);
+  document.getElementById('settings-refresh').addEventListener('click', startRefresh);
+
+  async function loadConfig() {
+    var container = document.getElementById('config-table');
+    try {
+      var data = await api('/api/config');
+      var config = data.config || {};
+      var keys = Object.keys(config);
+      container.innerHTML = '';
+      var table = document.createElement('table');
+      table.className = 'config-table';
+      keys.forEach(function (key) {
+        var tr = document.createElement('tr');
+        var th = document.createElement('th');
+        th.textContent = key;
+        var td = document.createElement('td');
+        td.textContent = config[key];
+        tr.appendChild(th);
+        tr.appendChild(td);
+        table.appendChild(tr);
+      });
+      container.appendChild(table);
+      var tokenInput = document.getElementById('admin-token');
+      if (tokenInput && !tokenInput.value) { tokenInput.value = getToken(); }
+    } catch (error) {
+      container.textContent = '管理服务未连接，无法读取配置。';
+    }
+  }
+
+  document.getElementById('save-token').addEventListener('click', function () {
+    setToken(document.getElementById('admin-token').value.trim());
+    toast('令牌已保存到当前会话');
+  });
+
+  document.getElementById('load-logs').addEventListener('click', async function () {
+    var pre = document.getElementById('log-output');
+    try {
+      var data = await api('/api/logs?lines=200');
+      var parts = [];
+      Object.keys(data.logs || {}).forEach(function (name) {
+        parts.push('===== ' + name + ' =====');
+        parts.push(data.logs[name] || '（暂无日志）');
+      });
+      pre.textContent = parts.join(String.fromCharCode(10)) || '（暂无日志）';
+      pre.hidden = false;
+    } catch (error) {
+      if (error.status === 401 || error.status === 403) {
+        openModal('settings-modal');
+        toast('需要管理令牌才能查看日志');
+      } else {
+        toast('日志读取失败：' + error.message);
+      }
+    }
+  });
+
+  loadStatus();
+  setInterval(loadStatus, 15000);
+})();
+</script>
+</body>
+</html>
+""")
+
 class IPTVService:
     """IPTV服务类，封装核心业务逻辑"""
 
@@ -1373,11 +2071,13 @@ class IPTVService:
         self.generate_playlist(playlistdata)
         self.generate_playlistgz()
 
-        # 生成 Web 首页、Logo 预览页、频道列表和 M3U 预览
+        # 生成 Web 首页、播放列表管理页、Logo 预览、频道列表和 M3U 预览
         self.generate_index(channeldata, playlistdata)
+        self.generate_sources_page(channeldata, playlistdata)
         self.generate_logo_index(channeldata)
         self.generate_channel_index(channeldata)
         self.generate_playlist_preview()
+        self.generate_status(channeldata, playlistdata)
 
     # M3U文件生成方法
     def generate_LanLivem3u(self, channeldata):
@@ -1567,9 +2267,162 @@ class IPTVService:
             host = host.split('://', 1)[1]
         return f'http://{host.rstrip("/")}:{self.config.LivePort}/player'
 
+    def _render_dashboard_group(self, group_name, count):
+        escaped = html.escape(group_name)
+        return (
+            f'<button class="group-item" type="button" data-group="{escaped}">'
+            f'<span>{escaped}</span><b>{count}</b></button>'
+        )
+
+    def _render_dashboard_channel(self, channel, player_url):
+        _, _, channelname, user_channel_id, group_title, _, _ = channel
+        user_channel_id = str(user_channel_id)
+        number = f'{int(user_channel_id):03d}' if user_channel_id.isdigit() else user_channel_id
+        name_html = html.escape(channelname)
+        group_html = html.escape(group_title)
+        search_html = html.escape(
+            f'{channelname} {user_channel_id} {number} {group_title}'.lower()
+        )
+        filename = f'{user_channel_id}.png'
+        logo_exists = os.path.isfile(os.path.join(self.config.web_path, 'logo', filename))
+        logo_class = 'channel-logo'
+        dot_class = 'channel-dot' if logo_exists else 'channel-dot off'
+        dot_title = 'Logo 已就绪' if logo_exists else 'Logo 未下载'
+        if player_url:
+            play_html = (
+                f'<button class="play-btn" type="button" data-play-channel="{name_html}" '
+                f'aria-label="播放 {name_html}">播放</button>'
+            )
+        else:
+            play_html = '<button class="play-btn" type="button" disabled>未配置</button>'
+        return (
+            f'<article class="channel-card" data-group="{group_html}" data-search="{search_html}">'
+            f'<span class="{dot_class}" title="{dot_title}"></span>'
+            f'<span class="{logo_class}">'
+            f'<img src="logo/{html.escape(filename)}" alt="{name_html}" loading="lazy" decoding="async" '
+            'onload="var d=this.closest(\'.channel-card\'); if(d){d.querySelector(\'.channel-dot\').classList.remove(\'off\');}" '
+            'onerror="this.parentNode.classList.add(\'missing\'); var d=this.closest(\'.channel-card\'); if(d){d.querySelector(\'.channel-dot\').classList.add(\'off\');}">'
+            '<span class="logo-empty">无</span>'
+            '</span>'
+            '<span class="channel-main">'
+            f'<span class="channel-name" title="{name_html}">{name_html}</span>'
+            '<span class="channel-meta">'
+            f'<span class="channel-tag">{group_html}</span>'
+            f'<span class="channel-num">{html.escape(number)}</span>'
+            '</span></span>'
+            f'{play_html}'
+            '</article>'
+        )
+
     def generate_index(self, channeldata, playlistdata):
-        """生成 Web 首页，汇总播放列表、节目单和频道统计。"""
+        """生成“我的频道”首页。"""
         file_path = os.path.join(self.config.web_path, 'index.html')
+        groups = {}
+        for channel in channeldata:
+            if len(channel) >= 7:
+                groups.setdefault(channel[4], []).append(channel)
+
+        channel_count = sum(len(items) for items in groups.values())
+        program_count = 0
+        for item in playlistdata:
+            if len(item) < 4:
+                continue
+            for day in item[3] or []:
+                program_count += len(day)
+
+        player_url = self._player_url()
+        player_button = (
+            f'<a class="btn" href="{html.escape(player_url)}" target="_blank" rel="noopener">打开播放器</a>'
+            if player_url else ''
+        )
+        m3u_options = [
+            (self.config.LanLive_name, '内网直播'),
+            (self.config.LanReplay_name, '内网回看'),
+            (self.config.NetLive_name, '外网直播'),
+            (self.config.NetReplay_name, '外网回看'),
+            (self.config.Rtp2httpdReplay_name, 'rtp2httpd 回看'),
+            (self.config.iptv_name, '组播源'),
+        ]
+        options_html = ''.join(
+            f'<option value="{html.escape(name)}"'
+            f'{" selected" if name == self.config.LanLive_name else ""}>'
+            f'{html.escape(label)}</option>'
+            for name, label in m3u_options
+        )
+
+        page = DASHBOARD_TEMPLATE.substitute(
+            updated=datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+            channel_count=channel_count,
+            program_count=program_count,
+            group_count=len(groups),
+            group_items=''.join(
+                self._render_dashboard_group(name, len(items))
+                for name, items in groups.items()
+            ),
+            channel_cards='\n'.join(
+                self._render_dashboard_channel(channel, player_url)
+                for channel in channeldata
+                if len(channel) >= 7
+            ),
+            m3u_options=options_html,
+            primary_m3u=html.escape(self.config.LanLive_name),
+            epg_url=html.escape(self.config.playlistgz),
+            player_base=html.escape(player_url),
+            player_button=player_button,
+        )
+
+        try:
+            with self._atomic_open(file_path) as f:
+                f.write(page)
+            logging.info(f'我的频道首页已生成：{file_path}')
+        except Exception as e:
+            logging.error(f'生成我的频道首页失败: {e}')
+
+    def generate_status(self, channeldata, playlistdata):
+        """生成管理接口和页面共用的状态快照。"""
+        groups = Counter(channel[4] for channel in channeldata if len(channel) > 4)
+        program_count = 0
+        for item in playlistdata:
+            if len(item) < 4:
+                continue
+            for day in item[3] or []:
+                program_count += len(day)
+
+        files = {}
+        for name in (
+            self.config.LanLive_name,
+            self.config.LanReplay_name,
+            self.config.NetLive_name,
+            self.config.NetReplay_name,
+            self.config.Rtp2httpdReplay_name,
+            self.config.iptv_name,
+            self.config.playlistgz,
+        ):
+            files[name] = self._file_meta(name)
+
+        status = {
+            'updated': datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+            'channel_count': len(channeldata),
+            'program_count': program_count,
+            'group_count': len(groups),
+            'player_url': self._player_url(),
+            'files': files,
+            'schedule': {
+                'iptv': '01:00 / 13:00',
+                'logo': '01:01 / 13:01',
+            },
+        }
+        file_path = os.path.join(self.config.web_path, self.config.status_name)
+        try:
+            with self._atomic_open(file_path) as f:
+                json.dump(status, f, ensure_ascii=False, indent=2)
+            logging.info(f'状态快照已生成：{file_path}')
+        except Exception as e:
+            logging.error(f'生成状态快照失败: {e}')
+
+    def generate_sources_page(self, channeldata, playlistdata):
+        """生成播放列表管理页，汇总 M3U、节目单和频道统计。"""
+        file_path = os.path.join(self.config.web_path, 'sources.html')
         groups = Counter(channel[4] for channel in channeldata if len(channel) > 4)
 
         program_count = 0
@@ -1649,9 +2502,9 @@ class IPTVService:
         try:
             with self._atomic_open(file_path) as f:
                 f.write(page)
-            logging.info(f'Web 首页已生成：{file_path}')
+            logging.info(f'播放列表管理页已生成：{file_path}')
         except Exception as e:
-            logging.error(f'生成 Web 首页失败: {e}')
+            logging.error(f'生成播放列表管理页失败: {e}')
 
     def generate_logo_index(self, channeldata):
         """生成频道 Logo 预览页，替代默认目录列表。"""
@@ -2027,10 +2880,12 @@ def main():
         logging.info(f"  - 外网直播: {os.path.join(config.web_path, config.NetLive_name)}")
         logging.info(f"  - 外网回看: {os.path.join(config.web_path, config.NetReplay_name)}")
         logging.info(f"  - rtp2httpd 回看: {os.path.join(config.web_path, config.Rtp2httpdReplay_name)}")
-        logging.info(f"  - Web 首页: {os.path.join(config.web_path, 'index.html')}")
+        logging.info(f"  - 我的频道首页: {os.path.join(config.web_path, 'index.html')}")
+        logging.info(f"  - 播放列表管理页: {os.path.join(config.web_path, 'sources.html')}")
         logging.info(f"  - Logo 预览页: {os.path.join(config.web_path, 'logo', 'index.html')}")
         logging.info(f"  - 频道列表: {os.path.join(config.web_path, 'channels', 'index.html')}")
         logging.info(f"  - M3U 预览页: {os.path.join(config.web_path, 'playlists.html')}")
+        logging.info(f"  - 状态快照: {os.path.join(config.web_path, config.status_name)}")
 
     except Exception as e:
         logging.error(f"程序执行出错: {e}")

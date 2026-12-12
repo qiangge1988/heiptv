@@ -9,7 +9,9 @@ Docker 化的 IPTV 工具集，包含频道列表获取、节目单生成、Logo
 ## 功能
 
 - **iptv.py** - 从 IPTV 服务器获取频道列表和节目单，生成多种 M3U 文件
-- **Web 首页** - 每次更新后生成播放列表导航页，支持一键复制链接和频道统计
+- **我的频道首页** - 分组侧栏、频道卡片、订阅地址、播放器和主题切换
+- **播放列表管理** - M3U 文件卡片、文本预览、下载和回看专用列表
+- **管理接口** - 状态、立即刷新、日志和只读配置（需要 `ADMIN_TOKEN`）
 - **M3U 预览** - 在浏览器里查看播放列表文本，并可下载原文件
 - **rtp2httpd 回看** - 生成完整 catchup-source 的 RTSP 回看专用 M3U
 - **频道列表** - 按分组预览全部频道，支持搜索和筛选
@@ -51,18 +53,20 @@ vim config/.env
 LAN_SERVER=部署本项目的IP地址
 BOFANG_SERVER=组播转单播服务器IP（rtp2httpd）
 NET_SERVER=你的外网域名
+ADMIN_TOKEN=设置一个管理令牌
 ```
 
 - `LAN_SERVER` - 部署本项目的服务器 IP
 - `BOFANG_SERVER` - 组播转单播服务器 IP，本项目使用 [rtp2httpd](https://github.com/stackia/rtp2httpd) 实现组播转单播
 - `NET_SERVER` - 外网访问域名（无外网需求可不改）
+- `ADMIN_TOKEN` - 管理接口令牌，用于“立即刷新”和查看日志；留空则禁用写操作和日志
 
 > `WEB_PATH` 和 `LOGO_PATH` 必须与 `lighttpd.conf` 的 `server.document-root` 一致，默认都是 `/app/output/lighttpd/root/`。如果旧配置里写的是 `lighttps`，请改成 `lighttpd`；旧目录里的文件不会被 Web 服务读取，重新运行一次任务即可在新目录生成。
 
 ### 4. 复制脚本到配置目录
 
 ```bash
-cp iptv.py getlogo.py rtspproxy.py starttask.py extract_auth.py config/
+cp iptv.py admin.py getlogo.py rtspproxy.py starttask.py extract_auth.py config/
 ```
 
 ### 5. 启动服务
@@ -73,16 +77,17 @@ docker compose up -d
 
 > 构建镜像默认使用阿里云 apt/pip 镜像。如果在海外网络构建，可以修改 `Dockerfile` 顶部的 `APT_MIRROR` 和 `PIP_INDEX_URL`。
 
-> 只更新 `iptv.py`、`getlogo.py` 时，复制到 `config/` 后 `docker compose restart` 即可；修改 `lighttpd.conf` 或 `Dockerfile` 需要 `docker compose build`。
+> 只更新 `iptv.py`、`admin.py`、`getlogo.py` 时，复制到 `config/` 后 `docker compose restart` 即可；修改 `lighttpd.conf`、`supervisord.conf` 或 `Dockerfile` 需要 `docker compose build`。
 
 ### 6. 访问服务
 
 | 服务 | 地址 | 说明 |
 |------|------|------|
-| Web 首页 | http://your-ip:2000/ | 播放列表导航、频道统计和文件入口 |
+| 我的频道 | http://your-ip:2000/ | 分组侧栏、频道卡片、订阅地址和播放器 |
+| 播放列表管理 | http://your-ip:2000/sources.html | M3U 文件卡片、预览和下载 |
 | M3U 预览 | http://your-ip:2000/playlists.html | 查看 M3U 文本内容并下载原文件 |
 | rtp2httpd 回看 | http://your-ip:2000/Rtp2httpdReplay.m3u | RTSP 回看专用播放列表 |
-| 频道列表 | http://your-ip:2000/channels/ | 按分组浏览全部频道，支持搜索和筛选 |
+| 频道列表（兼容页） | http://your-ip:2000/channels/ | 旧版频道列表，仍可访问 |
 | 浏览器播放器 | http://BOFANG_SERVER:5140/player | rtp2httpd 内置播放器（需配置 M3U） |
 | 频道 Logo | http://your-ip:2000/logo/ | 缩略图预览、搜索和分组筛选 |
 | 组播源 | http://your-ip:2000/iptv.m3u | IGMP 组播地址 |
@@ -92,19 +97,30 @@ docker compose up -d
 | 外网回看 | http://your-ip:2000/NetReplay.m3u | 外网回看 |
 | EPG 节目单 | http://your-ip:2000/PL.xml.gz | 节目单（gzip） |
 
-> Web 页面由 `iptv.py` 生成：容器启动时会立即执行一次，之后每天 01:00 / 13:00 更新。打开 `http://your-ip:2000/channels/`，点击频道“播放”即可测试 rtp2httpd 浏览器播放。
+> Web 页面由 `iptv.py` 生成：容器启动时会立即执行一次，之后每天 01:00 / 13:00 更新。打开 `http://your-ip:2000/` 进入“我的频道”，点击频道“播放”即可测试 rtp2httpd 浏览器播放。
 
 ## Web 页面
 
 所有页面都由 `iptv.py` 在每次更新后生成，样式和脚本全部内联，不依赖外网资源，桌面和手机都可以直接打开。
 
-### 首页
+### 我的频道（首页）
 
-`output/lighttpd/root/index.html` 是播放列表导航页，汇总内网/外网直播与回看、组播源、节目单和频道 Logo 入口，显示频道数、节目数和分组统计，并提供一键复制链接。
+`output/lighttpd/root/index.html` 是参考现代频道管理台做的首页：
+
+- 顶部导航：我的频道、播放列表、频道 Logo、设置、关于
+- 左侧频道分组栏：搜索、分组数量、快速筛选
+- 主区域：订阅地址切换/复制、频道卡片、播放按钮
+- 频道卡片显示 Logo、台号、名称、分组；点击“播放”打开 rtp2httpd 播放器弹窗
+- 支持浅色/深色主题和手机布局
+- 顶部“立即刷新”和“状态 / 设置”会调用管理接口
+
+### 播放列表管理
+
+`sources.html` 是播放列表卡片页：内网/外网直播与回看、组播源、rtp2httpd 回看和 EPG，支持预览文本、下载原文件和复制地址。
 
 ### 播放列表预览
 
-首页播放列表卡片的“预览”会打开 `playlists.html`，用标签页查看 6 个 M3U 的文本内容，显示文件大小和行数，并可下载原文件；不会再直接触发播放器或下载。播放器里仍然使用原始 M3U 地址。
+`sources.html` 里的“预览”会打开 `playlists.html`，用标签页查看 6 个 M3U 的文本内容，显示文件大小和行数，并可下载原文件；不会再直接触发播放器或下载。播放器里仍然使用原始 M3U 地址。
 
 ### 频道列表
 
@@ -163,11 +179,32 @@ http://BOFANG_SERVER:5140/rtsp/10.7.10.219:554/PLTV/.../723222.smil?原查询参
 - 外网 HTTPS 页面不能内嵌 HTTP 播放器，需要给 rtp2httpd 配 HTTPS 反向代理；外网访问时 `BOFANG_SERVER` 也必须可达。
 - 如果 rtp2httpd 启用了 `r2h-token`，需要自行把 token 加到播放器地址上。
 
+### 状态与设置
+
+首页右上角“状态 / 设置”打开管理弹窗：
+
+- 任务状态、最近生成时间和刷新状态
+- “立即刷新”：调用管理接口顺序执行 `iptv.py` 和 `getlogo.py`
+- 管理令牌：填写 `.env` 里的 `ADMIN_TOKEN`，只保存在当前浏览器会话
+- 只读配置：显示地址、端口、路径等，鉴权参数只显示“已设置”
+- 日志：查看最近日志尾部，需要管理令牌
+
 ### Logo 预览
 
 `/logo/` 是独立的 Logo 缩略图页，以网格展示频道图标，支持按频道名称、台号搜索和按分组筛选；缺失图标会显示占位。
 
-首页、播放列表预览、频道列表和 Logo 预览页都是静态文件，文案和样式可以在 `iptv.py` 的 `INDEX_TEMPLATE`、`PLAYLISTS_TEMPLATE`、`CHANNELS_TEMPLATE`、`LOGO_TEMPLATE` 中调整；修改后重新运行一次任务即可生效。
+首页、播放列表管理、M3U 预览、频道列表和 Logo 预览页都是静态文件，文案和样式可以在 `iptv.py` 的 `DASHBOARD_TEMPLATE`、`INDEX_TEMPLATE`（播放列表管理页）、`PLAYLISTS_TEMPLATE`、`CHANNELS_TEMPLATE`、`LOGO_TEMPLATE` 中调整；修改后重新运行一次任务即可生效。
+
+## 管理接口
+
+`admin.py` 是容器内的轻量管理服务，只监听 `127.0.0.1:8091`，由 lighttpd 通过 `/api/` 反向代理，不额外暴露端口。
+
+- `GET /api/status` - 任务状态、最近更新时间、文件列表、磁盘空间
+- `GET /api/config` - 只读配置，敏感字段打码
+- `GET /api/logs?lines=200` - 最近日志（需要 `ADMIN_TOKEN`）
+- `POST /api/refresh` - 立即执行一次频道和 Logo 更新（需要 `ADMIN_TOKEN`）
+
+`ADMIN_TOKEN` 在 `.env` 中设置；留空时刷新和日志接口会拒绝请求。手动刷新和 `starttask.py` 使用同一组 `/tmp/heiptv-*.lock` 文件锁，避免定时任务和手动刷新同时运行。
 
 ## 抓包方法
 
@@ -240,21 +277,25 @@ heiptv/
 ├── .gitignore           # Git 忽略规则
 ├── extract_auth.py      # 抓包参数提取脚本
 ├── iptv.py              # IPTV 频道和节目单获取
+├── admin.py             # 轻量管理接口（状态/刷新/日志/配置）
 ├── getlogo.py           # 频道 Logo 下载
 ├── rtspproxy.py         # RTSP 代理服务器
 ├── starttask.py         # 定时任务调度器
 ├── config/              # 配置目录（挂载到容器 /app/config）
 │   ├── .env             # 环境变量配置（需手动创建）
 │   ├── iptv.py          # 脚本副本
+│   ├── admin.py         # 管理接口副本
 │   ├── getlogo.py       # 脚本副本
 │   ├── rtspproxy.py     # 脚本副本
 │   ├── starttask.py     # 脚本副本
 │   └── extract_auth.py  # 脚本副本
 ├── output/              # 输出目录（挂载到容器 /app/output）
 │   └── lighttpd/root/
-│       ├── index.html   # Web 首页
+│       ├── index.html   # 我的频道首页
+│       ├── sources.html # 播放列表管理页
 │       ├── playlists.html # M3U 文本预览页
-│       ├── channels/    # 频道列表页
+│       ├── status.json  # 管理状态快照
+│       ├── channels/    # 旧版频道列表页
 │       ├── logo/        # Logo 预览页和图标
 │       ├── *.m3u        # 播放列表
 │       ├── Rtp2httpdReplay.m3u # rtp2httpd 回看专用列表
@@ -280,6 +321,7 @@ heiptv/
 | `LAN_SERVER` | 内网服务器地址（需手动修改，页面和 M3U 使用） |
 | `BOFANG_SERVER` | 组播转单播服务器 IP（需手动修改，同时用于浏览器播放器） |
 | `NET_SERVER` | 外网服务器域名（需手动修改） |
+| `ADMIN_TOKEN` | 管理接口令牌，刷新和日志需要；留空则禁用 |
 | `WEB_PORT` | Web 服务端口，默认 2000 |
 | `LIVE_PORT` | 直播端口，默认 5140（rtp2httpd 播放器同端口） |
 | `REPLAY_PORT` | 回看端口，默认 554 |
@@ -303,8 +345,11 @@ heiptv/
 13. **Logo 预览** - `/logo/` 自动生成缩略图网格，支持搜索、分组筛选和缺图占位
 14. **频道列表** - `/channels/` 按分组展示全部频道，支持搜索和筛选
 15. **浏览器播放** - 频道列表可直接弹窗播放 rtp2httpd 流，支持 `#频道名` 直达
-16. **M3U 预览** - 首页播放列表卡片支持预览文本和下载原文件
+16. **M3U 预览** - 播放列表管理页支持预览文本和下载原文件
 17. **rtp2httpd 回看** - 生成 RTSP 回看专用 M3U，使用完整 catchup-source，适配 rtp2httpd 内置播放器
+18. **我的频道首页** - 参考现代管理台布局，增加分组侧栏、频道卡片、订阅地址和主题切换
+19. **管理接口** - 新增状态、立即刷新、日志和只读配置接口，使用 `ADMIN_TOKEN` 保护写操作
+20. **任务锁** - 手动刷新和定时任务共用文件锁，避免同时抓取频道和下载 Logo
 
 ## 免责声明
 
