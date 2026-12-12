@@ -12,6 +12,7 @@ import string
 import tempfile
 from collections import Counter
 from contextlib import contextmanager
+from urllib.parse import quote
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -130,6 +131,27 @@ button { font: inherit; }
 .status a:hover { color: var(--ink); border-color: var(--ink); }
 .status i { width: 7px; height: 7px; border-radius: 50%; background: var(--teal); box-shadow: 0 0 0 3px rgba(47, 143, 107, .14); }
 
+.shell-header { position: sticky; top: 0; z-index: 30; background: var(--surface); border-bottom: 1px solid var(--line); }
+.shell-inner { max-width: 1680px; margin: 0 auto; min-height: 60px; padding: 0 24px; display: flex; align-items: center; gap: 20px; }
+.shell-brand { display: flex; align-items: center; gap: 9px; flex-shrink: 0; color: var(--ink); text-decoration: none; }
+.shell-mark { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; background: var(--ink); color: #fff; font-size: 12px; }
+.shell-brand b { display: block; font-size: 14px; letter-spacing: .04em; }
+.shell-brand small { display: block; margin-top: 2px; color: var(--muted); font-size: 9px; letter-spacing: .08em; }
+.shell-nav { display: flex; align-items: center; gap: 4px; flex: 1; overflow-x: auto; }
+.shell-nav a { padding: 7px 13px; border-radius: 999px; color: var(--muted); font-size: 12px; text-decoration: none; white-space: nowrap; }
+.shell-nav a:hover { background: var(--paper); color: var(--ink); }
+.shell-nav a.active { background: var(--ink); color: #fff; }
+.shell-updated { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.shell-title { padding: 32px 0 18px; border-bottom: 1px solid var(--line); }
+.shell-title h1 { margin: 0; font-size: 28px; line-height: 1.2; letter-spacing: -.02em; }
+.shell-title p { margin: 7px 0 0; color: var(--muted); font-size: 12px; }
+@media (max-width: 720px) {
+  .shell-inner { flex-wrap: wrap; padding: 10px 16px; }
+  .shell-nav { order: 3; flex-basis: 100%; }
+  .shell-updated { display: none; }
+  .shell-title { padding: 24px 0 14px; }
+}
+
 .hero { padding: 54px 0 36px; border-bottom: 1px solid var(--line); }
 h1 { margin: 0; font-size: clamp(28px, 5vw, 50px); line-height: 1.18; letter-spacing: -.035em; font-weight: 700; max-width: 17em; }
 .mobile-only { display: none; }
@@ -224,40 +246,38 @@ footer a { text-decoration-color: var(--line); text-underline-offset: 3px; }
 </style>
 </head>
 <body>
-<div class="signal" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+<header class="shell-header">
+  <div class="shell-inner">
+    <a class="shell-brand" href="./">
+      <span class="shell-mark" aria-hidden="true">▶</span>
+      <span><b>HEIPTV</b><small>河北联通 IPTV</small></span>
+    </a>
+    <nav class="shell-nav" aria-label="主导航">
+      <a href="./">我的频道</a>
+      <a class="active" href="sources.html">播放列表</a>
+      <a href="logo/">频道 Logo</a>
+      <a href="./#settings">设置</a>
+      <a href="./#about">关于</a>
+    </nav>
+    <span class="shell-updated">更新于 $updated</span>
+  </div>
+</header>
 <div class="wrap">
-  <header class="top">
-    <div class="brand"><span class="word">HEIPTV</span><span class="cn">河北联通 IPTV</span></div>
-    <div class="status"><a href="./">← 我的频道</a><i aria-hidden="true"></i>更新于 $updated</div>
-  </header>
-
-  <section class="hero">
-    <h1>播放列表与订阅入口</h1>
-    <p class="lede">内网/外网直播、回看、组播源和节目单都在这里；把 M3U 地址添加到播放器即可使用。</p>
-    <ul class="figures">
-      <li><b>$channel_count</b> 个频道</li>
-      <li><b>$program_count</b> 条节目</li>
-      <li><b>$group_count</b> 个分组</li>
-    </ul>
-  </section>
+  <div class="shell-title">
+    <h1>播放列表</h1>
+    <p>共 $channel_count 个频道 · $program_count 条节目 · $group_count 个分组。管理直播、回看、组播源和节目单订阅地址。</p>
+  </div>
 
   <section>
     <div class="section-head"><h2>播放列表</h2><span class="section-note">按使用场景选择</span></div>
     <div class="grid">
       $playlist_cards
     </div>
-    $rtp2httpd_replay_link
   </section>
 
   <section>
     <div class="section-head"><h2>节目单</h2></div>
     $epg_card
-  </section>
-
-  <section>
-    <div class="section-head"><h2>频道分布</h2><span class="section-note">共 $channel_count 个频道</span></div>
-    <div class="groups">$group_chips</div>
-    <p class="more"><a href="channels/">查看完整频道列表</a>$player_link</p>
   </section>
 
   <footer>
@@ -357,6 +377,27 @@ button { -webkit-tap-highlight-color: transparent; }
 .brand .cn { font-size: 12px; font-weight: 500; color: var(--muted); letter-spacing: .08em; }
 .back { font-size: 12px; color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); padding-bottom: 1px; }
 .back:hover { color: var(--ink); border-color: var(--ink); }
+
+.shell-header { position: sticky; top: 0; z-index: 30; background: var(--surface); border-bottom: 1px solid var(--line); }
+.shell-inner { max-width: 1680px; margin: 0 auto; min-height: 60px; padding: 0 24px; display: flex; align-items: center; gap: 20px; }
+.shell-brand { display: flex; align-items: center; gap: 9px; flex-shrink: 0; color: var(--ink); text-decoration: none; }
+.shell-mark { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; background: var(--ink); color: #fff; font-size: 12px; }
+.shell-brand b { display: block; font-size: 14px; letter-spacing: .04em; }
+.shell-brand small { display: block; margin-top: 2px; color: var(--muted); font-size: 9px; letter-spacing: .08em; }
+.shell-nav { display: flex; align-items: center; gap: 4px; flex: 1; overflow-x: auto; }
+.shell-nav a { padding: 7px 13px; border-radius: 999px; color: var(--muted); font-size: 12px; text-decoration: none; white-space: nowrap; }
+.shell-nav a:hover { background: var(--paper); color: var(--ink); }
+.shell-nav a.active { background: var(--ink); color: #fff; }
+.shell-updated { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.shell-title { padding: 32px 0 18px; border-bottom: 1px solid var(--line); }
+.shell-title h1 { margin: 0; font-size: 28px; line-height: 1.2; letter-spacing: -.02em; }
+.shell-title p { margin: 7px 0 0; color: var(--muted); font-size: 12px; }
+@media (max-width: 720px) {
+  .shell-inner { flex-wrap: wrap; padding: 10px 16px; }
+  .shell-nav { order: 3; flex-basis: 100%; }
+  .shell-updated { display: none; }
+  .shell-title { padding: 24px 0 14px; }
+}
 .nav { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 
 .head { padding: 42px 0 24px; border-bottom: 1px solid var(--line); }
@@ -414,17 +455,27 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8p
 </style>
 </head>
 <body>
-<div class="signal" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+<header class="shell-header">
+  <div class="shell-inner">
+    <a class="shell-brand" href="../">
+      <span class="shell-mark" aria-hidden="true">▶</span>
+      <span><b>HEIPTV</b><small>河北联通 IPTV</small></span>
+    </a>
+    <nav class="shell-nav" aria-label="主导航">
+      <a href="../">我的频道</a>
+      <a href="../sources.html">播放列表</a>
+      <a class="active" href="./">频道 Logo</a>
+      <a href="../#settings">设置</a>
+      <a href="../#about">关于</a>
+    </nav>
+    <span class="shell-updated">更新于 $updated</span>
+  </div>
+</header>
 <div class="wrap">
-  <header class="top">
-    <div class="brand"><span class="word">HEIPTV</span><span class="cn">河北联通 IPTV</span></div>
-    <a class="back" href="../">返回首页</a>
-  </header>
-
-  <section class="head">
+  <div class="shell-title">
     <h1>频道 Logo</h1>
-    <p class="lede">共 $channel_count 个频道图标。按名称或分组查找，点击图标查看原图。</p>
-  </section>
+    <p>共 $channel_count 个频道图标。按名称或分组查找，点击图标查看原图。</p>
+  </div>
 
   <section class="toolbar" aria-label="筛选频道">
     <label class="search">
@@ -538,6 +589,27 @@ button { -webkit-tap-highlight-color: transparent; }
 .brand .cn { font-size: 12px; font-weight: 500; color: var(--muted); letter-spacing: .08em; }
 .back { font-size: 12px; color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); padding-bottom: 1px; }
 .back:hover { color: var(--ink); border-color: var(--ink); }
+
+.shell-header { position: sticky; top: 0; z-index: 30; background: var(--surface); border-bottom: 1px solid var(--line); }
+.shell-inner { max-width: 1680px; margin: 0 auto; min-height: 60px; padding: 0 24px; display: flex; align-items: center; gap: 20px; }
+.shell-brand { display: flex; align-items: center; gap: 9px; flex-shrink: 0; color: var(--ink); text-decoration: none; }
+.shell-mark { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; background: var(--ink); color: #fff; font-size: 12px; }
+.shell-brand b { display: block; font-size: 14px; letter-spacing: .04em; }
+.shell-brand small { display: block; margin-top: 2px; color: var(--muted); font-size: 9px; letter-spacing: .08em; }
+.shell-nav { display: flex; align-items: center; gap: 4px; flex: 1; overflow-x: auto; }
+.shell-nav a { padding: 7px 13px; border-radius: 999px; color: var(--muted); font-size: 12px; text-decoration: none; white-space: nowrap; }
+.shell-nav a:hover { background: var(--paper); color: var(--ink); }
+.shell-nav a.active { background: var(--ink); color: #fff; }
+.shell-updated { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.shell-title { padding: 32px 0 18px; border-bottom: 1px solid var(--line); }
+.shell-title h1 { margin: 0; font-size: 28px; line-height: 1.2; letter-spacing: -.02em; }
+.shell-title p { margin: 7px 0 0; color: var(--muted); font-size: 12px; }
+@media (max-width: 720px) {
+  .shell-inner { flex-wrap: wrap; padding: 10px 16px; }
+  .shell-nav { order: 3; flex-basis: 100%; }
+  .shell-updated { display: none; }
+  .shell-title { padding: 24px 0 14px; }
+}
 .nav { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 
 .head { padding: 42px 0 24px; border-bottom: 1px solid var(--line); }
@@ -816,6 +888,27 @@ button { font: inherit; -webkit-tap-highlight-color: transparent; }
 .back { font-size: 12px; color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); padding-bottom: 1px; }
 .back:hover { color: var(--ink); border-color: var(--ink); }
 
+.shell-header { position: sticky; top: 0; z-index: 30; background: var(--surface); border-bottom: 1px solid var(--line); }
+.shell-inner { max-width: 1680px; margin: 0 auto; min-height: 60px; padding: 0 24px; display: flex; align-items: center; gap: 20px; }
+.shell-brand { display: flex; align-items: center; gap: 9px; flex-shrink: 0; color: var(--ink); text-decoration: none; }
+.shell-mark { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; background: var(--ink); color: #fff; font-size: 12px; }
+.shell-brand b { display: block; font-size: 14px; letter-spacing: .04em; }
+.shell-brand small { display: block; margin-top: 2px; color: var(--muted); font-size: 9px; letter-spacing: .08em; }
+.shell-nav { display: flex; align-items: center; gap: 4px; flex: 1; overflow-x: auto; }
+.shell-nav a { padding: 7px 13px; border-radius: 999px; color: var(--muted); font-size: 12px; text-decoration: none; white-space: nowrap; }
+.shell-nav a:hover { background: var(--paper); color: var(--ink); }
+.shell-nav a.active { background: var(--ink); color: #fff; }
+.shell-updated { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.shell-title { padding: 32px 0 18px; border-bottom: 1px solid var(--line); }
+.shell-title h1 { margin: 0; font-size: 28px; line-height: 1.2; letter-spacing: -.02em; }
+.shell-title p { margin: 7px 0 0; color: var(--muted); font-size: 12px; }
+@media (max-width: 720px) {
+  .shell-inner { flex-wrap: wrap; padding: 10px 16px; }
+  .shell-nav { order: 3; flex-basis: 100%; }
+  .shell-updated { display: none; }
+  .shell-title { padding: 24px 0 14px; }
+}
+
 .head { padding: 42px 0 24px; border-bottom: 1px solid var(--line); }
 h1 { margin: 0; font-size: clamp(30px, 4vw, 42px); line-height: 1.2; letter-spacing: -.03em; }
 .lede { margin: 10px 0 0; color: var(--muted); font-size: 14px; }
@@ -853,17 +946,27 @@ footer a { text-decoration-color: var(--line); text-underline-offset: 3px; }
 </style>
 </head>
 <body>
-<div class="signal" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+<header class="shell-header">
+  <div class="shell-inner">
+    <a class="shell-brand" href="./">
+      <span class="shell-mark" aria-hidden="true">▶</span>
+      <span><b>HEIPTV</b><small>河北联通 IPTV</small></span>
+    </a>
+    <nav class="shell-nav" aria-label="主导航">
+      <a href="./">我的频道</a>
+      <a class="active" href="sources.html">播放列表</a>
+      <a href="logo/">频道 Logo</a>
+      <a href="./#settings">设置</a>
+      <a href="./#about">关于</a>
+    </nav>
+    <span class="shell-updated">更新于 $updated</span>
+  </div>
+</header>
 <div class="wrap">
-  <header class="top">
-    <div class="brand"><span class="word">HEIPTV</span><span class="cn">河北联通 IPTV</span></div>
-    <a class="back" href="./">返回首页</a>
-  </header>
-
-  <section class="head">
-    <h1>播放列表预览</h1>
-    <p class="lede">直接查看生成的 M3U 文本。播放器使用的仍然是原始文件地址。</p>
-  </section>
+  <div class="shell-title">
+    <h1>播放列表文本</h1>
+    <p>直接查看生成的 M3U 文本，播放器使用的仍然是原始文件地址。</p>
+  </div>
 
   <div class="tabs" role="tablist" aria-label="播放列表文件">
     $tabs
@@ -882,7 +985,7 @@ footer a { text-decoration-color: var(--line); text-underline-offset: 3px; }
 
   <footer>
     <span>共 $file_count 个播放列表，页面生成于 $updated</span>
-    <span><a href="channels/">频道列表</a></span>
+    <span><a href="./">我的频道</a></span>
   </footer>
 </div>
 <script>
@@ -1436,6 +1539,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   function closeModals() {
     document.querySelectorAll('.modal').forEach(function (node) { node.hidden = true; });
     document.body.style.overflow = '';
+    if (window.location.hash === '#settings' || window.location.hash === '#about') {
+      try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) {}
+    }
   }
   document.querySelectorAll('[data-open-settings]').forEach(function (button) {
     button.addEventListener('click', function () { openModal('settings-modal'); });
@@ -1627,6 +1733,16 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
       }
     }
   });
+
+  function openFromHash() {
+    if (window.location.hash === '#settings') {
+      openModal('settings-modal');
+    } else if (window.location.hash === '#about') {
+      openModal('about-modal');
+    }
+  }
+  window.addEventListener('hashchange', openFromHash);
+  openFromHash();
 
   loadStatus();
   setInterval(loadStatus, 15000);
@@ -2420,6 +2536,27 @@ class IPTVService:
         except Exception as e:
             logging.error(f'生成状态快照失败: {e}')
 
+    def _custom_playlist_names(self):
+        """列出用户自己放在 Web 根目录的 m3u/m3u8 文件。"""
+        known = {
+            self.config.LanLive_name,
+            self.config.LanReplay_name,
+            self.config.NetLive_name,
+            self.config.NetReplay_name,
+            self.config.Rtp2httpdReplay_name,
+            self.config.iptv_name,
+        }
+        try:
+            names = os.listdir(self.config.web_path)
+        except OSError:
+            return []
+        return sorted(
+            name for name in names
+            if not name.startswith('.')
+            and name.lower().endswith(('.m3u', '.m3u8'))
+            and name not in known
+        )
+
     def generate_sources_page(self, channeldata, playlistdata):
         """生成播放列表管理页，汇总 M3U、节目单和频道统计。"""
         file_path = os.path.join(self.config.web_path, 'sources.html')
@@ -2453,16 +2590,19 @@ class IPTVService:
                 '组播源', '原始 IGMP 地址，路由器需支持组播。',
                 self.config.iptv_name, '原始源', 'violet'
             ),
-            self._render_resource_card(
-                '频道 Logo', '频道图标目录，支持预览、搜索和分组筛选。',
-                'logo/', '资源', 'slate', '浏览 Logo'
+            self._render_playlist_card(
+                'rtp2httpd 回看', 'RTSP 回看专用列表，适配 rtp2httpd 播放器。',
+                self.config.Rtp2httpdReplay_name, '回看', 'red'
             ),
         ]
-
-        group_chips = ''.join(
-            f'<span class="chip">{html.escape(name)}<b>{count}</b></span>'
-            for name, count in groups.most_common()
-        ) or '<span class="chip empty">暂无频道数据</span>'
+        for name in self._custom_playlist_names():
+            title = os.path.splitext(name)[0] or name
+            cards.append(
+                self._render_playlist_card(
+                    title, '你自己放入的自定义 M3U 播放列表。',
+                    name, '自定义', 'slate'
+                )
+            )
 
         epg_meta = self._file_meta(self.config.playlistgz)
         epg_card = (
@@ -2476,17 +2616,6 @@ class IPTVService:
             '</div></div>'
         )
 
-        player_url = self._player_url()
-        player_link = (
-            f' · <a href="{html.escape(player_url)}" target="_blank" rel="noopener">打开浏览器播放器</a>'
-            if player_url else ''
-        )
-        replay_name = html.escape(self.config.Rtp2httpdReplay_name)
-        rtp2httpd_replay_link = (
-            f'<p class="more"><a href="{replay_name}" download>下载 rtp2httpd 回看 M3U</a> · '
-            f'<a href="playlists.html?file={replay_name}">预览</a></p>'
-        )
-
         page = INDEX_TEMPLATE.substitute(
             updated=datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
             channel_count=len(channeldata),
@@ -2494,9 +2623,6 @@ class IPTVService:
             group_count=len(groups),
             playlist_cards='\n'.join(cards),
             epg_card=epg_card,
-            group_chips=group_chips,
-            player_link=player_link,
-            rtp2httpd_replay_link=rtp2httpd_replay_link,
         )
 
         try:
@@ -2608,6 +2734,8 @@ class IPTVService:
             (self.config.Rtp2httpdReplay_name, 'rtp2httpd 回看'),
             (self.config.iptv_name, '组播源'),
         ]
+        for name in self._custom_playlist_names():
+            playlists.append((name, os.path.splitext(name)[0] or name))
         tabs = []
         blocks = []
         first_name = html.escape(playlists[0][0])
@@ -2620,7 +2748,7 @@ class IPTVService:
                     content = f.read()
                 meta = self._file_meta(filename)
                 meta_text = f'{meta["size"]} · {len(content.splitlines())} 行'
-            except OSError:
+            except (OSError, UnicodeError):
                 content = '文件尚未生成。'
                 meta_text = '待生成'
 
@@ -2711,6 +2839,7 @@ class IPTVService:
         """生成单个播放列表卡片。"""
         meta = self._file_meta(filename)
         filename_html = html.escape(filename)
+        preview_href = html.escape('playlists.html?file=' + quote(filename))
         return (
             f'<article class="card tone-{tone}">'
             f'<div class="card-top"><span class="badge">{html.escape(badge)}</span>'
@@ -2721,7 +2850,7 @@ class IPTVService:
             f'<p class="stamp">{meta["stamp"]}</p>'
             '<div class="actions">'
             f'<button type="button" class="btn primary" data-copy="{filename_html}">复制链接</button>'
-            f'<a class="btn" href="playlists.html?file={filename_html}">预览</a>'
+            f'<a class="btn" href="{preview_href}">预览</a>'
             f'<a class="btn" href="{filename_html}" download>下载</a>'
             '</div></article>'
         )
