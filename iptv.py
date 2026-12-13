@@ -1419,7 +1419,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
       <p>播放器使用 rtp2httpd 的 <code>/player</code>，回看需要在播放器节目单里选择已播出节目。</p>
       <h3>数据与隐私</h3>
       <p>频道和回看地址可能包含运营商鉴权参数，请仅在授权范围内使用，不要把生成的 M3U 公开到外网。</p>
-      <h3>项目</h3>
+      <h3>项目地址</h3>
+      <p><a href="https://github.com/qiangge1988/heiptv" target="_blank" rel="noopener">https://github.com/qiangge1988/heiptv</a></p>
+      <h3>相关项目</h3>
       <p><a href="https://github.com/stackia/rtp2httpd" target="_blank" rel="noopener">rtp2httpd</a> · MIT License</p>
     </div>
   </div>
