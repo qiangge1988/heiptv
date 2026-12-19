@@ -145,10 +145,21 @@ fi
 
 log "检查端口"
 if command -v ss >/dev/null 2>&1; then
-  if ss -ltn "sport = :$WEB_PORT" 2>/dev/null | tail -n +2 | grep -q .; then
+  # 重新运行安装脚本时，本项目的旧服务可能仍在监听；只有被其他进程占用才报错。
+  port_in_use() {
+    ss -ltn "sport = :$1" 2>/dev/null | tail -n +2 | grep -q .
+  }
+  port_owner_is_unit() {
+    local port=$1 unit=$2
+    local owner main
+    owner=$(ss -ltnpH "sport = :$port" 2>/dev/null | grep -oE 'pid=[0-9]+' | head -n1 | cut -d= -f2 || true)
+    main=$(systemctl show -p MainPID --value "$unit" 2>/dev/null || true)
+    [ -n "$owner" ] && [ "$owner" = "$main" ]
+  }
+  if port_in_use "$WEB_PORT" && ! port_owner_is_unit "$WEB_PORT" heiptv-lighttpd.service; then
     fail "端口 $WEB_PORT 已被占用，请先停止 Docker 或旧 Web 服务"
   fi
-  if ss -ltn "sport = :$ADMIN_PORT" 2>/dev/null | tail -n +2 | grep -q .; then
+  if port_in_use "$ADMIN_PORT" && ! port_owner_is_unit "$ADMIN_PORT" heiptv-admin.service; then
     fail "端口 $ADMIN_PORT 已被占用，请先停止旧的管理服务"
   fi
 fi
