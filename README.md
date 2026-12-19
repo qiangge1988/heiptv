@@ -13,6 +13,7 @@ Docker 化的 IPTV 工具集，包含频道列表获取、节目单生成、Logo
 - **播放列表管理** - M3U 文件卡片、文本预览、下载和回看专用列表
 - **管理接口** - 状态、立即刷新、日志和只读配置（需要 `ADMIN_TOKEN`）
 - **M3U 预览** - 在浏览器里查看播放列表文本，并可下载原文件
+- **FCC 快速换台** - 直播和组播地址自动附加 FCC 参数（从频道配置提取 `ChannelFCCIP`/`ChannelFCCPort`，端口 8027 自动使用华为协议），换台更快
 - **内网/普通回看** - `LanReplay.m3u` 内网回看（完整 catchup-source，兼容 rtp2httpd），`Replay.m3u` 普通回看（append，不兼容 rtp2httpd）
 - **酷9 直播+回看** - `Ku9.m3u`，HTTP 直播主地址 + 完整 RTSP catchup-source
 - **频道列表** - 按分组预览全部频道，支持搜索和筛选
@@ -158,6 +159,14 @@ rtp://239.253.92.83:8012/?fcc=10.7.10.172:8027&fcc-type=huawei
 ```
 
 rtp2httpd 需要能访问 FCC 服务器（通常需指定 `upstream-interface-fcc` 或 `upstream-interface`）；若 rtp2httpd 在 NAT 后且使用电信协议，还需配置 `fcc-listen-port-range` 和端口转发。FCC 不可用时会自动回退到组播。设置 `FCC_ENABLED=0` 可关闭 FCC 参数。
+
+验证 FCC 是否生效，可拉取几秒流查看响应头：
+
+```bash
+curl -s -D - -o /dev/null --max-time 3 "http://BOFANG_SERVER:5140/udp/239.253.92.83:8012?fcc=10.7.10.172:8027&fcc-type=huawei"
+```
+
+`R2H-FCC-Type: huawei` 表示参数已被 rtp2httpd 识别；`R2H-FCC-Status: active` 表示已通过 FCC 单播快速起播，`fallback` 表示已回退组播（检查 rtp2httpd 到 FCC 服务器的网络和上游接口配置）。
 
 `iptv.m3u` 包含直播地址和 EPG；脚本生成两份回看列表：
 
@@ -408,6 +417,7 @@ heiptv/
 20. **任务锁** - 手动刷新和定时任务共用文件锁，避免同时抓取频道和下载 Logo
 21. **自定义 M3U** - 放在 Web 根目录的 m3u/m3u8 文件会自动进入播放列表卡片和文本预览
 22. **酷9 播放列表** - 新增 `Ku9.m3u`，HTTP 直播 + 完整 RTSP catchup-source，适配局域网酷9
+23. **FCC 快速换台** - 内网直播、外网直播、组播源和酷9直播地址自动附带 FCC 参数，支持华为/电信 FCC 协议
 
 ## 免责声明
 
