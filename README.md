@@ -13,7 +13,7 @@ Docker 化的 IPTV 工具集，包含频道列表获取、节目单生成、Logo
 - **播放列表管理** - M3U 文件卡片、文本预览、下载和回看专用列表
 - **管理接口** - 状态、立即刷新、日志和只读配置（需要 `ADMIN_TOKEN`）
 - **M3U 预览** - 在浏览器里查看播放列表文本，并可下载原文件
-- **rtp2httpd 回看** - 生成完整 catchup-source 的 RTSP 回看专用 M3U
+- **内网/普通回看** - `LanReplay.m3u` 内网回看（完整 catchup-source，兼容 rtp2httpd），`Replay.m3u` 普通回看（append，不兼容 rtp2httpd）
 - **频道列表** - 按分组预览全部频道，支持搜索和筛选
 - **浏览器播放** - 频道列表点“播放”弹窗内嵌 rtp2httpd 播放器
 - **Logo 预览** - 自动生成频道 Logo 缩略图页，支持搜索和分组筛选
@@ -86,13 +86,13 @@ docker compose up -d
 | 我的频道 | http://your-ip:2000/ | 分组侧栏、频道卡片、订阅地址和播放器 |
 | 播放列表管理 | http://your-ip:2000/sources.html | M3U 文件卡片、预览和下载 |
 | M3U 预览 | http://your-ip:2000/playlists.html | 查看 M3U 文本内容并下载原文件 |
-| rtp2httpd 回看 | http://your-ip:2000/RtpReplay.m3u | RTSP 回看专用播放列表 |
 | 频道列表（兼容页） | http://your-ip:2000/channels/ | 旧版频道列表，仍可访问 |
 | 浏览器播放器 | http://BOFANG_SERVER:5140/player | rtp2httpd 内置播放器（需配置 M3U） |
 | 频道 Logo | http://your-ip:2000/logo/ | 缩略图预览、搜索和分组筛选 |
 | 组播源 | http://your-ip:2000/iptv.m3u | IGMP 组播地址 |
 | 组播转单播 | http://your-ip:2000/LanLive.m3u | 内网直播（组播转单播） |
-| 单播源 | http://your-ip:2000/LanReplay.m3u | 内网回看（单播） |
+| 内网回看 | http://your-ip:2000/LanReplay.m3u | 完整 catchup-source，兼容 rtp2httpd 回看 |
+| 普通回看 | http://your-ip:2000/Replay.m3u | 相对 catchup（append）写法，不兼容 rtp2httpd 回看 |
 | 外网直播 | http://your-ip:2000/NetLive.m3u | 外网直播 |
 | 外网回看 | http://your-ip:2000/NetReplay.m3u | 外网回看 |
 | EPG 节目单 | http://your-ip:2000/PL.xml.gz | 节目单（gzip） |
@@ -116,7 +116,7 @@ docker compose up -d
 
 ### 播放列表管理
 
-`sources.html` 是播放列表卡片页：内网/外网直播与回看、组播源、rtp2httpd 回看和 EPG，支持预览文本、下载原文件和复制地址。
+`sources.html` 是播放列表卡片页：内网/外网直播与回看、普通回看、组播源和 EPG，支持预览文本、下载原文件和复制地址。
 
 你也可以把自定义 `.m3u` / `.m3u8` 放到宿主机的 `output/lighttpd/root/` 目录；点首页“立即刷新”或等下一次定时任务后，它们会自动出现在播放列表卡片和 `playlists.html` 文本预览里，同样支持复制链接、预览和下载。
 
@@ -148,23 +148,27 @@ external-m3u-update-interval = 3600
 
 > rtp2httpd 所在设备需要安装 `curl`、`uclient-fetch` 或 `wget` 之一，并能访问本项目的 M3U 地址。
 
-`iptv.m3u` 包含直播地址和 EPG；需要回看时，播放列表还需要带 `catchup-source`。脚本额外生成了一份 rtp2httpd 专用回看列表：
+`iptv.m3u` 包含直播地址和 EPG；脚本生成两份回看列表：
+
+- `LanReplay.m3u`（内网回看）：每个频道带完整 `catchup-source`，兼容 rtp2httpd 回看，推荐优先使用。
+- `Replay.m3u`（普通回看）：相对 `catchup`（append）写法，不兼容 rtp2httpd 回看。
 
 ```text
-http://服务器IP:2000/RtpReplay.m3u
+http://服务器IP:2000/LanReplay.m3u
+http://服务器IP:2000/Replay.m3u
 ```
 
-这份列表是回看专用：每个频道的主地址是 RTSP 回看源，不再使用 `rtp://` 组播地址；rtp2httpd 会把它转换成 `/rtsp/...` 的 HTTP 流。`catchup-source` 是同一 RTSP 地址追加 `playseek=${(b)yyyyMMddHHmmss}-${(e)yyyyMMddHHmmss}`（原地址已有查询参数时用 `&`，否则用 `?`）。把 rtp2httpd 的 `external-m3u` 指向它，就能在播放器节目单里回看：
+`LanReplay.m3u` 的主地址是 RTSP 回看源，rtp2httpd 会把它转换成 `/rtsp/...` 的 HTTP 流；`catchup-source` 是同一地址追加 `playseek=${(b)yyyyMMddHHmmss}-${(e)yyyyMMddHHmmss}`（原地址已有查询参数时用 `&`，否则用 `?`）。把 rtp2httpd 的 `external-m3u` 指向 `LanReplay.m3u`，就能在播放器节目单里回看：
 
 ```ini
 [global]
-external-m3u = http://服务器IP:2000/RtpReplay.m3u
+external-m3u = http://服务器IP:2000/LanReplay.m3u
 external-m3u-update-interval = 3600
 ```
 
-现有的 `LanReplay.m3u` / `NetReplay.m3u` 是给普通播放器使用的相对 `catchup` 写法，rtp2httpd 可能无法识别，回看优先使用 `RtpReplay.m3u`。如果运营商使用的回看参数不是 `playseek`，需要相应修改 `iptv.py` 的生成逻辑。
+`Replay.m3u` 是原来的 `LanReplay.m3u`（append 写法），现在作为普通回看保留，不兼容 rtp2httpd 回看；`NetReplay.m3u` 也仍然使用 append 写法。rtp2httpd 使用 `LanReplay.m3u`（内网回看，完整 catchup-source）。如果运营商使用的回看参数不是 `playseek`，需要相应修改 `iptv.py` 的生成逻辑。
 
-> 旧版本生成的文件名是 `Rtp2httpdReplay.m3u`。升级后请把 rtp2httpd 的 `external-m3u` 改为 `RtpReplay.m3u`；旧文件可以手动删除，新版不会再把它列为播放列表卡片。
+> 旧版本的 `RtpReplay.m3u` 和 `Rtp2httpdReplay.m3u` 不再生成。升级后请把 rtp2httpd 的 `external-m3u` 改为 `LanReplay.m3u`；旧文件可以手动删除，新版不会再把它们列为播放列表卡片。
 
 注意：rtp2httpd 的回看入口在播放器的**节目单**里，不是直接点频道播放按钮。频道播放的是 M3U 主地址，只有在节目单里选择已播出的节目时，播放器才会使用 `catchup-source` 发起回看请求。
 
@@ -302,7 +306,8 @@ heiptv/
 │       ├── channels/    # 旧版频道列表页
 │       ├── logo/        # Logo 预览页和图标
 │       ├── *.m3u        # 播放列表
-│       ├── RtpReplay.m3u # rtp2httpd 回看专用列表
+│       ├── LanReplay.m3u # 内网回看（完整 catchup，兼容 rtp2httpd）
+│       ├── Replay.m3u   # 普通回看（append，不兼容 rtp2httpd）
 │       └── PL.xml.gz    # EPG 节目单（同时生成 PL.xml）
 └── docs/                # 文档截图
 ```
@@ -350,7 +355,7 @@ heiptv/
 14. **频道列表** - `/channels/` 按分组展示全部频道，支持搜索和筛选
 15. **浏览器播放** - 频道列表可直接弹窗播放 rtp2httpd 流，支持 `#频道名` 直达
 16. **M3U 预览** - 播放列表管理页支持预览文本和下载原文件
-17. **rtp2httpd 回看** - 生成 RTSP 回看专用 M3U，使用完整 catchup-source，适配 rtp2httpd 内置播放器
+17. **回看列表** - `LanReplay.m3u` 内网回看（完整 catchup-source，兼容 rtp2httpd）；`Replay.m3u` 普通回看（append，不兼容 rtp2httpd）
 18. **我的频道首页** - 参考现代管理台布局，增加分组侧栏、频道卡片、订阅地址和主题切换
 19. **管理接口** - 新增状态、立即刷新、日志和只读配置接口，使用 `ADMIN_TOKEN` 保护写操作
 20. **任务锁** - 手动刷新和定时任务共用文件锁，避免同时抓取频道和下载 Logo
