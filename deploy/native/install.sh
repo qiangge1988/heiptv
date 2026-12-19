@@ -51,15 +51,30 @@ install -d -m 0755 \
   "$APP_DIR/logs" \
   "$APP_DIR/deploy" \
   "$APP_DIR/deploy/native"
+# install -d 对已存在目录不一定改权限，显式修正，保证 heiptv 用户可穿过目录。
+chmod 0755 "$APP_DIR" "$APP_DIR/deploy" "$APP_DIR/deploy/native" "$APP_DIR/logs"
+chmod 0755 "$APP_DIR/config" "$APP_DIR/output" "$APP_DIR/output/lighttpd" "$APP_DIR/output/lighttpd/root"
 install -d -m 0755 /var/cache/lighttpd/uploads
 chown www-data:www-data /var/cache/lighttpd/uploads
 
 log "创建 Python 虚拟环境"
-if [ ! -x "$PYTHON" ]; then
-  python3 -m venv "$VENV_DIR"
+# 必须用系统 Python 创建 venv；root 的 PATH 里若有 pyenv 等解释器，
+# venv 会软链到 /root/...，heiptv 服务用户无法穿过 /root 执行。
+PYTHON_BIN=/usr/bin/python3
+[ -x "$PYTHON_BIN" ] || PYTHON_BIN=$(command -v python3)
+if [ ! -x "$PYTHON" ] || ! runuser -u "$RUN_USER" -- "$PYTHON" -V >/dev/null 2>&1; then
+  rm -rf "$VENV_DIR"
+  "$PYTHON_BIN" -m venv "$VENV_DIR"
 fi
 "$VENV_DIR/bin/pip" install --upgrade pip
 "$VENV_DIR/bin/pip" install requests python-dotenv
+# venv 是 root 创建的，确保服务用户至少能读/执行。
+chmod -R a+rX "$VENV_DIR"
+# a+rX 不会给本来就无执行位的普通文件补 x，显式修 bin 下的可执行文件。
+find "$VENV_DIR/bin" -maxdepth 1 -type f -exec chmod 0755 {} +
+if ! runuser -u "$RUN_USER" -- "$PYTHON" -V >/dev/null 2>&1; then
+  fail "venv Python 对 $RUN_USER 不可执行: $PYTHON（检查解释器是否位于 /root 或 noexec 挂载）"
+fi
 
 log "复制脚本"
 for file in iptv.py admin.py getlogo.py rtspproxy.py extract_auth.py; do
@@ -112,9 +127,16 @@ done
 chown -R "$RUN_USER:$RUN_GROUP" "$APP_DIR/config" "$APP_DIR/logs" "$APP_DIR/output"
 find "$APP_DIR/output" -type d -exec chmod 0755 {} +
 find "$APP_DIR/output" -type f -exec chmod 0644 {} +
+chmod 0755 "$APP_DIR" "$APP_DIR/config" "$APP_DIR/output"
 chmod 0755 "$APP_DIR/config"/*.py
 chmod 0644 "$APP_DIR/deploy/native/lighttpd.conf"
 chmod 0600 "$ENV_FILE"
+# lighttpd 以 www-data 运行，日志目录允许它创建 error log。
+chgrp www-data "$APP_DIR/logs"
+chmod 0775 "$APP_DIR/logs"
+touch "$APP_DIR/logs/lighttpd.error.log"
+chown www-data:www-data "$APP_DIR/logs/lighttpd.error.log"
+chmod 0640 "$APP_DIR/logs/lighttpd.error.log"
 
 log "检查 lighttpd 配置"
 if ! /usr/sbin/lighttpd -tt -f "$APP_DIR/deploy/native/lighttpd.conf"; then
@@ -133,8 +155,8 @@ fi
 
 log "启用服务"
 systemctl daemon-reload
-systemctl enable --now heiptv-admin.service
-systemctl enable --now heiptv-lighttpd.service
+systemctl enable heiptv-admin.service heiptv-lighttpd.service
+systemctl restart heiptv-admin.service heiptv-lighttpd.service
 systemctl enable --now heiptv-iptv.timer heiptv-logo.timer
 
 if ! grep -qE '^ADMIN_TOKEN=.+$' "$ENV_FILE"; then

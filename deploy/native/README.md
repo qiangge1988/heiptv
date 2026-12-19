@@ -201,6 +201,98 @@ sudo systemctl restart heiptv-admin heiptv-lighttpd
 
 `install.sh` 会保留 `.env` 并重新生成 unit 和 lighttpd 配置。
 
+## 常见问题
+
+### heiptv-admin 报 203/EXEC
+
+```
+Failed at step EXEC spawning /opt/heiptv/venv/bin/python: Permission denied
+```
+
+常见原因有两个：
+
+1. venv 是用 root PATH 里的 pyenv 等解释器创建的，`venv/bin/python` 软链到 `/root/.pyenv/...`，`heiptv` 用户无法穿过 `/root`。
+2. `/opt/heiptv` 或 venv 目录不可穿过/执行，或 `/opt` 挂载了 `noexec`。
+
+如果是原因 1，用系统 Python 重建 venv：
+
+```bash
+rm -rf /opt/heiptv/venv
+/usr/bin/python3 -m venv /opt/heiptv/venv
+/opt/heiptv/venv/bin/pip install requests python-dotenv
+chmod -R a+rX /opt/heiptv/venv
+runuser -u heiptv -- /opt/heiptv/venv/bin/python -V
+systemctl restart heiptv-admin
+```
+
+如果是目录权限问题，修复：
+
+```bash
+chmod 0755 /opt/heiptv /opt/heiptv/config /opt/heiptv/output
+chmod -R a+rX /opt/heiptv/venv
+# a+rX 不会给无执行位的普通文件补 x，显式修 venv/bin
+find /opt/heiptv/venv/bin -maxdepth 1 -type f -exec chmod 0755 {} +
+chgrp www-data /opt/heiptv/logs
+chmod 0775 /opt/heiptv/logs
+systemctl restart heiptv-admin
+journalctl -u heiptv-admin -n 50 --no-pager
+```
+
+确认服务用户能执行 Python（不会弹 sudo 就说明系统没装 sudo，直接用 runuser）：
+
+```bash
+runuser -u heiptv -- /opt/heiptv/venv/bin/python -V
+```
+
+如果还报 Permission denied，检查 `/opt` 是否挂载了 `noexec`：
+
+```bash
+findmnt -T /opt/heiptv -o TARGET,SOURCE,FSTYPE,OPTIONS
+namei -l /opt/heiptv/venv/bin/python
+```
+
+如果是 `noexec`，把 venv 放到可执行目录，例如 `/usr/local/lib/heiptv-venv`，再改 systemd unit 的 `ExecStart` 路径。
+
+### heiptv-lighttpd 报 255
+
+先看两个地方：
+
+```bash
+sudo journalctl -u heiptv-lighttpd -n 80 --no-pager
+sudo cat /opt/heiptv/logs/lighttpd.error.log
+```
+
+同时检查端口和路径权限：
+
+```bash
+sudo ss -ltnp | grep -E ':(2000|8091)\b' || true
+namei -l /opt/heiptv/output/lighttpd/root
+chmod 0755 /opt/heiptv /opt/heiptv/output /opt/heiptv/output/lighttpd /opt/heiptv/output/lighttpd/root
+chmod -R a+rX /opt/heiptv/output
+chgrp www-data /opt/heiptv/logs
+chmod 0775 /opt/heiptv/logs
+touch /opt/heiptv/logs/lighttpd.error.log
+chown www-data:www-data /opt/heiptv/logs/lighttpd.error.log
+chmod 0640 /opt/heiptv/logs/lighttpd.error.log
+systemctl restart heiptv-lighttpd
+```
+
+如果 2000 还被 Docker 或旧 lighttpd 占用，先停掉占用进程：
+
+```bash
+cd /opt/heiptv
+docker compose down
+```
+
+### 首页 200 但 /api 为空
+
+`admin` 没起来时 `/api/` 会反代失败或返回 502：
+
+```bash
+systemctl status heiptv-admin --no-pager
+curl -s http://127.0.0.1:8091/api/status | head
+```
+
 ## 注意
 
 - Debian 12 的 `lighttpd` 单包已包含 `mod_proxy`、`mod_setenv`、`mod_auth`，不需要额外模块包。
