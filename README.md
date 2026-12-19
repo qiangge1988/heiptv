@@ -14,6 +14,7 @@ Docker 化的 IPTV 工具集，包含频道列表获取、节目单生成、Logo
 - **管理接口** - 状态、立即刷新、日志和只读配置（需要 `ADMIN_TOKEN`）
 - **M3U 预览** - 在浏览器里查看播放列表文本，并可下载原文件
 - **内网/普通回看** - `LanReplay.m3u` 内网回看（完整 catchup-source，兼容 rtp2httpd），`Replay.m3u` 普通回看（append，不兼容 rtp2httpd）
+- **酷9 直播+回看** - `Ku9.m3u`，HTTP 直播主地址 + 完整 RTSP catchup-source
 - **频道列表** - 按分组预览全部频道，支持搜索和筛选
 - **浏览器播放** - 频道列表点“播放”弹窗内嵌 rtp2httpd 播放器
 - **Logo 预览** - 自动生成频道 Logo 缩略图页，支持搜索和分组筛选
@@ -93,6 +94,7 @@ docker compose up -d
 | 组播转单播 | http://your-ip:2000/LanLive.m3u | 内网直播（组播转单播） |
 | 内网回看 | http://your-ip:2000/LanReplay.m3u | 完整 catchup-source，兼容 rtp2httpd 回看 |
 | 普通回看 | http://your-ip:2000/Replay.m3u | 相对 catchup（append）写法，不兼容 rtp2httpd 回看 |
+| 酷9 直播+回看 | http://your-ip:2000/Ku9.m3u | 局域网酷9专用，HTTP 直播 + RTSP 回看 |
 | 外网直播 | http://your-ip:2000/NetLive.m3u | 外网直播 |
 | 外网回看 | http://your-ip:2000/NetReplay.m3u | 外网回看 |
 | EPG 节目单 | http://your-ip:2000/PL.xml.gz | 节目单（gzip） |
@@ -116,7 +118,7 @@ docker compose up -d
 
 ### 播放列表管理
 
-`sources.html` 是播放列表卡片页：内网/外网直播与回看、普通回看、组播源和 EPG，支持预览文本、下载原文件和复制地址。
+`sources.html` 是播放列表卡片页：内网/外网直播与回看、普通回看、酷9 直播+回看、组播源和 EPG，支持预览文本、下载原文件和复制地址。
 
 你也可以把自定义 `.m3u` / `.m3u8` 放到宿主机的 `output/lighttpd/root/` 目录；点首页“立即刷新”或等下一次定时任务后，它们会自动出现在播放列表卡片和 `playlists.html` 文本预览里，同样支持复制链接、预览和下载。
 
@@ -186,6 +188,19 @@ http://BOFANG_SERVER:5140/rtsp/10.7.10.219:554/PLTV/.../723222.smil?原查询参
 - 播放器依赖浏览器原生解码，E-AC3、HEVC 等编码可能无音频或黑屏；要全兼容需要转码。
 - 外网 HTTPS 页面不能内嵌 HTTP 播放器，需要给 rtp2httpd 配 HTTPS 反向代理；外网访问时 `BOFANG_SERVER` 也必须可达。
 - 如果 rtp2httpd 启用了 `r2h-token`，需要自行把 token 加到播放器地址上。
+
+### 酷9 播放列表
+
+`Ku9.m3u` 是给局域网酷9播放器准备的“直播 + 回看”列表：
+
+- 直播主地址：`http://BOFANG_SERVER:LIVE_PORT/udp/{IGMP}`
+- 回看：每个频道带 `catchup="default"` 和完整 RTSP `catchup-source`
+- 时间参数：`playseek=${(b)yyyyMMddHHmmss}-${(e)yyyyMMddHHmmss}`
+- EPG：`PL.xml.gz`，在酷9的节目单设置里选择 **XML 解析**
+- 频道顺序按 M3U 顺序，酷9不支持 `tvg-chno` 固定台号
+- 当前只生成局域网版本；外网版后续再单独做
+
+如果酷9直播打不开，先检查 `BOFANG_SERVER` 和 `LIVE_PORT` 是否可达；如果回看打不开，先确认 EPG 已加载并选择了已播出节目。
 
 ### 状态与设置
 
@@ -308,6 +323,7 @@ heiptv/
 │       ├── *.m3u        # 播放列表
 │       ├── LanReplay.m3u # 内网回看（完整 catchup，兼容 rtp2httpd）
 │       ├── Replay.m3u   # 普通回看（append，不兼容 rtp2httpd）
+│       ├── Ku9.m3u      # 酷9 直播+回看
 │       └── PL.xml.gz    # EPG 节目单（同时生成 PL.xml）
 └── docs/                # 文档截图
 ```
@@ -360,6 +376,7 @@ heiptv/
 19. **管理接口** - 新增状态、立即刷新、日志和只读配置接口，使用 `ADMIN_TOKEN` 保护写操作
 20. **任务锁** - 手动刷新和定时任务共用文件锁，避免同时抓取频道和下载 Logo
 21. **自定义 M3U** - 放在 Web 根目录的 m3u/m3u8 文件会自动进入播放列表卡片和文本预览
+22. **酷9 播放列表** - 新增 `Ku9.m3u`，HTTP 直播 + 完整 RTSP catchup-source，适配局域网酷9
 
 ## 免责声明
 

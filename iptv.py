@@ -58,6 +58,7 @@ class Config:
     LanLive_name = 'LanLive.m3u'
     LanReplay_name = 'LanReplay.m3u'  # 内网回看：完整 catchup-source，兼容 rtp2httpd 回看
     Replay_name = 'Replay.m3u'        # 普通回看：相对 catchup（append）写法
+    Ku9_name = 'Ku9.m3u'              # 酷9：HTTP 直播 + 完整 RTSP catchup-source
     iptv_name = 'iptv.m3u'
     NetLive_name = 'NetLive.m3u'
     NetReplay_name = 'NetReplay.m3u'
@@ -2184,6 +2185,7 @@ class IPTVService:
         self.generate_NetLivem3u(channeldata)
         self.generate_NetReplaym3u(channeldata)
         self.generate_LanReplaym3u(channeldata)
+        self.generate_Ku9m3u(channeldata)
 
         # 生成节目单文件
         self.generate_playlist(playlistdata)
@@ -2311,6 +2313,41 @@ class IPTVService:
             logging.info(f'内网回看 M3U 已生成：{file_path}')
         except Exception as e:
             logging.error(f'生成内网回看 M3U 失败: {e}')
+
+    def generate_Ku9m3u(self, channeldata):
+        """生成酷9专用直播+回看 M3U：HTTP 直播主地址 + 完整 RTSP catchup-source。"""
+        file_path = os.path.join(self.config.web_path, self.config.Ku9_name)
+        epg_url = f'http://{self.config.LanServer}:{self.config.WebPort}/{self.config.playlistgz}'
+
+        try:
+            with self._atomic_open(file_path) as f:
+                f.write(f'#EXTM3U name="河北联通IPTV" x-tvg-url="{epg_url}"\n')
+                for _, _, channelname, userchannelID, group_title, rtspurl, igmpurl in channeldata:
+                    if not rtspurl or not igmpurl:
+                        continue
+
+                    if not rtspurl.startswith('rtsp://'):
+                        rtspurl = 'rtsp://' + rtspurl
+                    if 'REDACTED_RTSP_SERVER' in rtspurl:
+                        rtspurl = rtspurl.replace('REDACTED_RTSP_SERVER', self.config.RTSPServerIP)
+
+                    separator = '&' if '?' in rtspurl else '?'
+                    catchup_source = (
+                        f'{rtspurl}{separator}'
+                        'playseek=${(b)yyyyMMddHHmmss}-${(e)yyyyMMddHHmmss}'
+                    )
+                    live_url = f'http://{self.config.BofangServer}:{self.config.LivePort}/udp/{igmpurl}'
+                    channellogo = f"http://{self.config.LanServer}:{self.config.WebPort}/logo/{userchannelID}.png"
+
+                    f.write(
+                        f'#EXTINF:-1 tvg-id="{userchannelID}" tvg-name="{channelname}" '
+                        f'tvg-logo="{channellogo}" group-title="{group_title}" '
+                        f'catchup="default" catchup-source="{catchup_source}",{channelname}\n'
+                    )
+                    f.write(f'{live_url}\n')
+            logging.info(f'酷9 直播+回看 M3U 已生成：{file_path}')
+        except Exception as e:
+            logging.error(f'生成酷9 M3U 失败: {e}')
 
     def generate_playlist(self, playlistdata):
         """生成EPG节目单XML文件"""
@@ -2457,6 +2494,7 @@ class IPTVService:
             (self.config.LanLive_name, '内网直播'),
             (self.config.LanReplay_name, '内网回看'),
             (self.config.Replay_name, '普通回看'),
+            (self.config.Ku9_name, '酷9 直播+回看'),
             (self.config.NetLive_name, '外网直播'),
             (self.config.NetReplay_name, '外网回看'),
             (self.config.iptv_name, '组播源'),
@@ -2511,6 +2549,7 @@ class IPTVService:
             self.config.LanLive_name,
             self.config.LanReplay_name,
             self.config.Replay_name,
+            self.config.Ku9_name,
             self.config.NetLive_name,
             self.config.NetReplay_name,
             self.config.iptv_name,
@@ -2546,6 +2585,7 @@ class IPTVService:
             self.config.NetLive_name,
             self.config.NetReplay_name,
             self.config.LanReplay_name,
+            self.config.Ku9_name,
             self.config.iptv_name,
             'Rtp2httpdReplay.m3u',  # 旧版本文件名，避免残留文件被当成自定义列表
             'RtpReplay.m3u',        # 上一版文件名
@@ -2585,6 +2625,10 @@ class IPTVService:
             self._render_playlist_card(
                 '普通回看', '相对 catchup（append）写法，不兼容 rtp2httpd 回看。',
                 self.config.Replay_name, '普通', 'slate'
+            ),
+            self._render_playlist_card(
+                '酷9 直播+回看', '酷9 专用：HTTP 直播 + 完整 RTSP catchup-source。',
+                self.config.Ku9_name, '酷9', 'teal'
             ),
             self._render_playlist_card(
                 '外网直播', '通过公网域名访问，需要端口映射。',
@@ -2734,6 +2778,7 @@ class IPTVService:
             (self.config.LanLive_name, '内网直播'),
             (self.config.LanReplay_name, '内网回看'),
             (self.config.Replay_name, '普通回看'),
+            (self.config.Ku9_name, '酷9 直播+回看'),
             (self.config.NetLive_name, '外网直播'),
             (self.config.NetReplay_name, '外网回看'),
             (self.config.iptv_name, '组播源'),
@@ -3011,6 +3056,7 @@ def main():
         logging.info(f"  - 内网直播: {os.path.join(config.web_path, config.LanLive_name)}")
         logging.info(f"  - 内网回看: {os.path.join(config.web_path, config.LanReplay_name)}")
         logging.info(f"  - 普通回看: {os.path.join(config.web_path, config.Replay_name)}")
+        logging.info(f"  - 酷9 直播+回看: {os.path.join(config.web_path, config.Ku9_name)}")
         logging.info(f"  - 外网直播: {os.path.join(config.web_path, config.NetLive_name)}")
         logging.info(f"  - 外网回看: {os.path.join(config.web_path, config.NetReplay_name)}")
         logging.info(f"  - 我的频道首页: {os.path.join(config.web_path, 'index.html')}")
