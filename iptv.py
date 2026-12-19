@@ -46,6 +46,8 @@ class Config:
     LanServer = os.getenv('LAN_SERVER', '')
     BofangServer = os.getenv('BOFANG_SERVER', '')
     NetServer = os.getenv('NET_SERVER', '')
+    # 直播地址是否附加 FCC 快速换台参数（从频道配置的 ChannelFCCIP/ChannelFCCPort 提取）
+    FccEnabled = os.getenv('FCC_ENABLED', '1').strip().lower() not in ('0', 'false', 'no', 'off')
 
     # 文件路径配置
     # 兼容旧配置里 lighttps 的拼写错误
@@ -1925,6 +1927,8 @@ class IPTVService:
                 user_channel_id = re.search(r'UserChannelID="(.*?)"', channel_config)
                 channel_url = re.search(r'ChannelURL="(.*?)"', channel_config)
                 timeshift_url = re.search(r'TimeShiftURL="(.*?)"', channel_config)
+                fcc_ip = re.search(r'ChannelFCCIP="(.*?)"', channel_config)
+                fcc_port = re.search(r'ChannelFCCPort="(.*?)"', channel_config)
 
                 if not all([channel_id, channel_name, user_channel_id, channel_url, timeshift_url]):
                     logging.debug(f"频道配置不完整: {channel_config[:100]}...")
@@ -1940,6 +1944,14 @@ class IPTVService:
                     rtsp_match = re.search(r'(rtsp://[^\s"]+\.smil)', timeshift_url.group(1))
 
                 rtsp_url = rtsp_match.group(1) if rtsp_match else ""
+
+                # 提取 FCC 服务器地址（IP:端口）
+                fcc_server = ""
+                if fcc_ip and fcc_port:
+                    fcc_ip_val = fcc_ip.group(1).strip()
+                    fcc_port_val = fcc_port.group(1).strip()
+                    if re.fullmatch(r'[0-9a-fA-F:.]+', fcc_ip_val) and fcc_port_val.isdigit():
+                        fcc_server = f'{fcc_ip_val}:{fcc_port_val}'
 
                 if igmp_url and rtsp_url:
                     # 替换RTSP地址中的IP
@@ -1961,7 +1973,8 @@ class IPTVService:
                         user_channel_id.group(1),
                         group_title,
                         rtsp_url_replaced,
-                        igmp_url
+                        igmp_url,
+                        fcc_server
                     ))
                     index += 1
                     logging.debug(f"成功解析频道: {channel_name.group(1)}")
@@ -2006,6 +2019,16 @@ class IPTVService:
         except Exception as e:
             logging.error(f"替换RTSP IP地址失败: {e}, URL: {rtsp_url[:100]}...")
             return rtsp_url
+
+    def _fcc_params(self, fcc_server):
+        """返回直播 URL 需要追加的 FCC 查询参数；无需 FCC 时返回空字符串。"""
+        if not fcc_server or not self.config.FccEnabled:
+            return ''
+        params = f'fcc={fcc_server}'
+        # 端口 8027 为华为 FCC 协议，其余按 rtp2httpd 默认的电信协议处理
+        if fcc_server.rsplit(':', 1)[-1] == '8027':
+            params += '&fcc-type=huawei'
+        return params
 
     def get_group_title(self, userchannelID, channelname):
         """根据台号和名称确定频道分组"""
@@ -2082,7 +2105,7 @@ class IPTVService:
                     self.get_single_channel_playlist,
                     session, channelID, channelname, limittime
                 ): (index, channelID, channelname, userchannelID)
-                for index, (_, channelID, channelname, userchannelID, _, _, _)
+                for index, (_, channelID, channelname, userchannelID, _, _, _, _)
                 in enumerate(channeldata, 1)
             }
 
@@ -2228,9 +2251,10 @@ class IPTVService:
         try:
             with self._atomic_open(file_path) as f:
                 f.write(f'#EXTM3U name="河北联通IPTV" x-tvg-url="{epg_url}"\n')
-                for _, _, channelname, userchannelID, group_title, _, igmpurl in channeldata:
+                for _, _, channelname, userchannelID, group_title, _, igmpurl, fccserver in channeldata:
                     if igmpurl:
-                        lanliveurl = f"rtp://{igmpurl}"
+                        fcc_params = self._fcc_params(fccserver)
+                        lanliveurl = f"rtp://{igmpurl}/?{fcc_params}" if fcc_params else f"rtp://{igmpurl}"
                         channellogo = f"http://{self.config.LanServer}:{self.config.WebPort}/logo/{userchannelID}.png"
                         f.write(f'#EXTINF:-1 tvg-id="{userchannelID}" tvg-name="{channelname}" tvg-logo="{channellogo}" group-title="{group_title}", {channelname}\n')
                         f.write(f'{lanliveurl}\n')
@@ -2246,9 +2270,12 @@ class IPTVService:
         try:
             with self._atomic_open(file_path) as f:
                 f.write(f'#EXTM3U name="河北联通IPTV" x-tvg-url="{epg_url}"\n')
-                for _, _, channelname, userchannelID, group_title, _, igmpurl in channeldata:
+                for _, _, channelname, userchannelID, group_title, _, igmpurl, fccserver in channeldata:
                     if igmpurl:
                         netliveurl = f"http://{self.config.NetServer}:{self.config.LivePort}/udp/{igmpurl}"
+                        fcc_params = self._fcc_params(fccserver)
+                        if fcc_params:
+                            netliveurl += f'?{fcc_params}'
                         channellogo = f"http://{self.config.NetServer}:{self.config.WebPort}/logo/{userchannelID}.png"
                         f.write(f'#EXTINF:-1 tvg-id="{userchannelID}" tvg-name="{channelname}" tvg-logo="{channellogo}" group-title="{group_title}", {channelname}\n')
                         f.write(f'{netliveurl}\n')
@@ -2264,7 +2291,7 @@ class IPTVService:
         try:
             with self._atomic_open(file_path) as f:
                 f.write(f'#EXTM3U name="河北联通IPTV" x-tvg-url="{epg_url}" catchup="append" catchup-source="?playseek=${{(b)yyyyMMddHHmmss}}-${{(e)yyyyMMddHHmmss}}"\n')
-                for _, _, channelname, userchannelID, group_title, rtspurl, _ in channeldata:
+                for _, _, channelname, userchannelID, group_title, rtspurl, _, _ in channeldata:
                     channellogo = f"http://{self.config.NetServer}:{self.config.WebPort}/logo/{userchannelID}.png"
 
                     # 确保RTSP地址格式正确
@@ -2287,7 +2314,7 @@ class IPTVService:
         try:
             with self._atomic_open(file_path) as f:
                 f.write(f'#EXTM3U name="河北联通IPTV" x-tvg-url="{epg_url}"\n')
-                for _, _, channelname, userchannelID, group_title, rtspurl, _ in channeldata:
+                for _, _, channelname, userchannelID, group_title, rtspurl, _, _ in channeldata:
                     if not rtspurl:
                         continue
 
@@ -2322,7 +2349,7 @@ class IPTVService:
         try:
             with self._atomic_open(file_path) as f:
                 f.write(f'#EXTM3U name="河北联通IPTV" x-tvg-url="{epg_url}"\n')
-                for _, _, channelname, userchannelID, group_title, rtspurl, igmpurl in channeldata:
+                for _, _, channelname, userchannelID, group_title, rtspurl, igmpurl, fccserver in channeldata:
                     if not rtspurl or not igmpurl:
                         continue
 
@@ -2337,6 +2364,9 @@ class IPTVService:
                         'playseek=${(b)yyyyMMddHHmmss}-${(e)yyyyMMddHHmmss}'
                     )
                     live_url = f'http://{self.config.BofangServer}:{self.config.LivePort}/udp/{igmpurl}'
+                    fcc_params = self._fcc_params(fccserver)
+                    if fcc_params:
+                        live_url += f'?{fcc_params}'
                     channellogo = f"http://{self.config.LanServer}:{self.config.WebPort}/logo/{userchannelID}.png"
 
                     f.write(
@@ -2430,7 +2460,7 @@ class IPTVService:
         )
 
     def _render_dashboard_channel(self, channel, player_url):
-        _, _, channelname, user_channel_id, group_title, _, _ = channel
+        _, _, channelname, user_channel_id, group_title, _, _, _ = channel
         user_channel_id = str(user_channel_id)
         number = f'{int(user_channel_id):03d}' if user_channel_id.isdigit() else user_channel_id
         name_html = html.escape(channelname)
@@ -2924,7 +2954,7 @@ class IPTVService:
 
     def _render_logo_card(self, channel):
         """生成单个 Logo 缩略图卡片。"""
-        _, _, channelname, user_channel_id, group_title, _, _ = channel
+        _, _, channelname, user_channel_id, group_title, _, _, _ = channel
         filename = f'{user_channel_id}.png'
         name_html = html.escape(channelname)
         search_html = html.escape(f'{channelname} {user_channel_id} {group_title}'.lower())
@@ -2945,7 +2975,7 @@ class IPTVService:
 
     def _render_channel_row(self, channel, player_url=''):
         """生成频道列表中的一行。"""
-        _, _, channelname, user_channel_id, group_title, _, _ = channel
+        _, _, channelname, user_channel_id, group_title, _, _, _ = channel
         user_channel_id = str(user_channel_id)
         number = f'{int(user_channel_id):03d}' if user_channel_id.isdigit() else user_channel_id
         filename = f'{user_channel_id}.png'
@@ -2994,7 +3024,7 @@ class IPTVService:
         else:
             yield f'#EXTM3U name="河北联通IPTV" x-tvg-url="{epg_url}"\n'
 
-        for _, _, channelname, userchannelID, group_title, rtspurl, igmpurl in channeldata:
+        for _, _, channelname, userchannelID, group_title, rtspurl, igmpurl, fccserver in channeldata:
             channellogo = f"http://{self.config.LanServer}:{self.config.WebPort}/logo/{userchannelID}.png"
             if igmpurl:
                 if is_replay:
@@ -3006,6 +3036,9 @@ class IPTVService:
                 else:
                     # 处理直播地址
                     lanliveurl = f"http://{self.config.BofangServer}:{self.config.LivePort}/udp/{igmpurl}"
+                    fcc_params = self._fcc_params(fccserver)
+                    if fcc_params:
+                        lanliveurl += f'?{fcc_params}'
                     yield f'#EXTINF:-1 tvg-id="{userchannelID}" tvg-name="{channelname}" tvg-logo="{channellogo}" group-title="{group_title}", {channelname}\n'
                     yield f'{lanliveurl}\n'
 
@@ -3037,7 +3070,7 @@ def main():
         # 显示部分频道信息
         logging.info("前3个频道信息示例:")
         for i in range(min(3, len(channeldata))):
-            _, _, channelname, _, _, rtspurl, _ = channeldata[i]
+            _, _, channelname, _, _, rtspurl, _, _ = channeldata[i]
             logging.info(f"频道{i+1}: {channelname}")
             logging.info(f"  RTSP地址: {rtspurl[:200]}")
 

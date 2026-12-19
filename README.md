@@ -150,6 +150,15 @@ external-m3u-update-interval = 3600
 
 > rtp2httpd 所在设备需要安装 `curl`、`uclient-fetch` 或 `wget` 之一，并能访问本项目的 M3U 地址。
 
+`iptv.m3u`、`LanLive.m3u`、`NetLive.m3u` 和 `Ku9.m3u` 的直播地址会自动带上 FCC 快速换台参数。FCC 服务器从频道配置的 `ChannelFCCIP` / `ChannelFCCPort` 提取；端口为 `8027` 时自动附加 `fcc-type=huawei`，其余端口按默认电信协议处理。例如：
+
+```text
+http://BOFANG_SERVER:5140/udp/239.253.92.83:8012?fcc=10.7.10.172:8027&fcc-type=huawei
+rtp://239.253.92.83:8012/?fcc=10.7.10.172:8027&fcc-type=huawei
+```
+
+rtp2httpd 需要能访问 FCC 服务器（通常需指定 `upstream-interface-fcc` 或 `upstream-interface`）；若 rtp2httpd 在 NAT 后且使用电信协议，还需配置 `fcc-listen-port-range` 和端口转发。FCC 不可用时会自动回退到组播。设置 `FCC_ENABLED=0` 可关闭 FCC 参数。
+
 `iptv.m3u` 包含直播地址和 EPG；脚本生成两份回看列表：
 
 - `LanReplay.m3u`（内网回看）：每个频道带完整 `catchup-source`，兼容 rtp2httpd 回看，推荐优先使用。
@@ -370,6 +379,7 @@ heiptv/
 | `ADMIN_TOKEN` | 管理接口令牌，刷新和日志需要；留空则禁用 |
 | `WEB_PORT` | Web 服务端口，默认 2000 |
 | `LIVE_PORT` | 直播端口，默认 5140（rtp2httpd 播放器同端口） |
+| `FCC_ENABLED` | 为直播地址附加 FCC 快速换台参数，默认 `1` 启用 |
 | `REPLAY_PORT` | 回看端口，默认 554 |
 
 ## 改进说明
