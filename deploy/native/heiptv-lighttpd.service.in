@@ -1,0 +1,15 @@
+[Unit]
+Description=HEIPTV lighttpd
+After=network.target heiptv-admin.service
+Wants=heiptv-admin.service
+
+[Service]
+Type=simple
+ExecStartPre=/usr/sbin/lighttpd -tt -f __APP_DIR__/deploy/native/lighttpd.conf
+ExecStart=/usr/sbin/lighttpd -D -f __APP_DIR__/deploy/native/lighttpd.conf
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

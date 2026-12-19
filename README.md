@@ -288,6 +288,26 @@ docker compose exec heiptv python3 /app/config/iptv.py
 docker compose down
 ```
 
+## 原生部署（无 Docker）
+
+项目也支持不用 Docker，直接用 **systemd + Python venv + lighttpd** 运行。完整说明、迁移和回滚步骤见 [deploy/native/README.md](deploy/native/README.md)。
+
+快速安装：
+
+```bash
+cd /opt/heiptv
+sudo bash deploy/native/install.sh
+```
+
+安装后编辑 `/opt/heiptv/config/.env`，确认 `WEB_PATH`、`LOGO_PATH` 和 `ADMIN_TOKEN`，再执行首次抓取：
+
+```bash
+sudo systemctl start heiptv-iptv.service
+sudo systemctl start heiptv-logo.service
+```
+
+Docker 和原生是两套可选的部署方式，**任选其一运行**即可，不需要同时运行。切换时先停掉当前方式；Docker 文件会保留，方便回滚。
+
 ## 目录结构
 
 ```
@@ -303,7 +323,8 @@ heiptv/
 ├── admin.py             # 轻量管理接口（状态/刷新/日志/配置）
 ├── getlogo.py           # 频道 Logo 下载
 ├── rtspproxy.py         # RTSP 代理服务器
-├── starttask.py         # 定时任务调度器
+├── starttask.py         # 定时任务调度器（Docker 方式）
+├── deploy/native/       # 原生部署：systemd/lighttpd/安装脚本
 ├── config/              # 配置目录（挂载到容器 /app/config）
 │   ├── .env             # 环境变量配置（需手动创建）
 │   ├── iptv.py          # 脚本副本

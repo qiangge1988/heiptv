@@ -1,0 +1,28 @@
+[Unit]
+Description=HEIPTV admin API
+After=network.target
+
+[Service]
+Type=simple
+User=__RUN_USER__
+Group=__RUN_GROUP__
+WorkingDirectory=__APP_DIR__
+Environment=PYTHONUNBUFFERED=1
+Environment=HEIPTV_BASE_DIR=__APP_DIR__
+Environment=HEIPTV_CONFIG_DIR=__APP_DIR__/config
+Environment=HEIPTV_RUN_CWD=__APP_DIR__/logs
+Environment=WEB_PATH=__APP_DIR__/output/lighttpd/root/
+Environment=ADMIN_HOST=127.0.0.1
+Environment=ADMIN_PORT=__ADMIN_PORT__
+Environment=ADMIN_IPTV_SCRIPT=__APP_DIR__/config/iptv.py
+Environment=ADMIN_LOGO_SCRIPT=__APP_DIR__/config/getlogo.py
+Environment=ADMIN_LOG=__APP_DIR__/logs/admin-refresh.log
+Environment=ADMIN_IPTV_LOG=__APP_DIR__/logs/iptv.log
+Environment=ADMIN_LOGO_LOG=__APP_DIR__/logs/getlogo.log
+Environment=ADMIN_STARTTASK_LOG=__APP_DIR__/logs/starttask.log
+ExecStart=__PYTHON__ __APP_DIR__/config/admin.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

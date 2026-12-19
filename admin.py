@@ -25,6 +25,7 @@ from dotenv import load_dotenv
 
 BASE_DIR = os.getenv('HEIPTV_BASE_DIR', '/app')
 CONFIG_DIR = os.getenv('HEIPTV_CONFIG_DIR', os.path.join(BASE_DIR, 'config'))
+RUN_CWD = os.getenv('HEIPTV_RUN_CWD', BASE_DIR)
 ENV_FILE = os.getenv('HEIPTV_ENV_FILE', os.path.join(CONFIG_DIR, '.env'))
 load_dotenv(ENV_FILE)
 
@@ -120,7 +121,7 @@ def run_task(name, script_path):
             with open(ADMIN_LOG, 'a', encoding='utf-8') as log:
                 result = subprocess.run(
                     [sys.executable, script_path],
-                    cwd=BASE_DIR,
+                    cwd=RUN_CWD,
                     stdout=log,
                     stderr=subprocess.STDOUT,
                     timeout=1800,

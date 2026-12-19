@@ -3,5 +3,8 @@
 __pycache__/
 *.pyc
 output/
+venv/
+logs/
+deploy/native/lighttpd.conf
 .coze
 AGENTS.md
