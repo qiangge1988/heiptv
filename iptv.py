@@ -19,8 +19,12 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import traceback
 from dotenv import load_dotenv
 
-# 加载 .env 文件
-load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.env'))
+import heiptv_env
+import grouping
+import subscriptions
+
+# 加载 .env 文件（支持 HEIPTV_ENV_FILE / TRIM_PKGETC / 脚本同目录）
+load_dotenv(heiptv_env.env_file())
 
 # 配置日志
 def setup_logging():
@@ -42,7 +46,7 @@ class Config:
     RTSPServerIP = os.getenv('RTSP_SERVER_IP', '')
     LivePort = os.getenv('LIVE_PORT', '5140')
     ReplayPort = os.getenv('REPLAY_PORT', '554')
-    WebPort = os.getenv('WEB_PORT', '2000')
+    WebPort = os.getenv('WEB_PORT', '18123')
     LanServer = os.getenv('LAN_SERVER', '')
     BofangServer = os.getenv('BOFANG_SERVER', '')
     NetServer = os.getenv('NET_SERVER', '')
@@ -51,7 +55,7 @@ class Config:
 
     # 文件路径配置
     # 兼容旧配置里 lighttps 的拼写错误
-    web_path = os.getenv('WEB_PATH', r'/app/output/lighttpd/root/').replace('/lighttps/', '/lighttpd/')
+    web_path = heiptv_env.default_web_path()
     playlist = 'PL.xml'
     playlistgz = 'PL.xml.gz'
     status_name = 'status.json'
@@ -3077,8 +3081,61 @@ def main():
         # 获取节目单数据
         playlistdata = iptv_service.get_playlist_data(channeldata)
 
-        # 生成所有文件
+        # 标准化快照 + EPG 覆盖保护：上游偶发空数据时不覆盖上一版可用文件
+        snapshot = subscriptions.build_snapshot(channeldata, playlistdata)
+        snap_path = heiptv_env.snapshot_path(config.web_path)
+        previous = subscriptions.load_snapshot(snap_path)
+        if (previous and previous.get('program_count', 0) > 0
+                and snapshot['program_count'] < previous['program_count'] * 0.5):
+            logging.error(
+                "节目单条数异常减少（上一版 %s，本次 %s），中止本次生成并保留旧文件",
+                previous.get('program_count'), snapshot['program_count'])
+            return
+
+        # 生成所有文件（旧产物保持原有生成方式）
         iptv_service.generate_all_files(channeldata, playlistdata)
+
+        # 保存快照（供离线重渲染与前端 API 使用）
+        try:
+            subscriptions.save_snapshot(snap_path, snapshot)
+        except OSError as e:
+            logging.error("保存快照失败: %s", e)
+
+        # 自定义分组布局：首次运行自动生成种子，已有 layout.json 无效时不覆盖
+        layout_file = heiptv_env.layout_path()
+        layout, layout_err = grouping.load_layout_file(layout_file)
+        layout_warning = ''
+        if layout is None:
+            layout = grouping.seed_layout(snapshot['channels'])
+            if layout_err:
+                layout_warning = 'layout.json 无效，已使用默认种子：%s' % layout_err
+                logging.error(layout_warning)
+            else:
+                try:
+                    layout, save_err = grouping.save_layout_file(layout_file, layout)
+                    if save_err:
+                        layout_warning = 'layout.json 保存失败：%s' % save_err
+                        layout = grouping.seed_layout(snapshot['channels'])
+                    else:
+                        logging.info("已生成自定义分组种子：%s", layout_file)
+                except OSError as e:
+                    layout_warning = 'layout.json 保存失败：%s' % e
+                    layout = grouping.seed_layout(snapshot['channels'])
+                    logging.error(layout_warning)
+
+        # 生成并校验新增订阅产物（Smart/Mine、FongMi、TVBox、按天 EPG 等）
+        render_result = subscriptions.render_and_publish(
+            snapshot,
+            subscriptions.options_from_env(),
+            layout,
+            config.web_path,
+            config.web_path,
+            layout_error=layout_warning,
+        )
+        if render_result.get('ok'):
+            logging.info("新增订阅产物已发布：%s", render_result.get('stats'))
+        else:
+            logging.error("新增订阅产物生成失败，保留旧文件：%s", render_result.get('errors'))
 
         # 输出结果信息
         logging.info("所有文件生成完成！")

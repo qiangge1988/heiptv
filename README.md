@@ -1,434 +1,338 @@
 # HEIPTV - 河北联通 IPTV 工具
 
-将 IPTV 频道列表、节目单、Logo 和播放列表转换为局域网可用的 Web 服务，支持组播转单播、回看、FCC 快速换台、酷9 播放器和浏览器播放。
+将河北联通 IPTV 的频道列表、节目单（EPG）、台标转换为局域网可用的 Web 服务与多种订阅地址，支持组播转单播、回看、FCC 快速换台、FongMi / TVBox / 酷9 / rtp2httpd 播放器，以及 **飞牛 fnOS 应用（FPK）**。
 
-> 本项目基于恩山论坛帖子 [不要浪费家里免费的IPTV线路，回看真的很简单](https://www.right.com.cn/forum/thread-8438394-1-1.html) 中的 IPTV 获取器项目修改而来，原项目 Docker 镜像：`xinjiawei1/heiptv:4.1.38`。
+> 本项目基于恩山论坛帖子 [不要浪费家里免费的IPTV线路，回看真的很简单](https://www.right.com.cn/forum/thread-8438394-1-1.html) 中的 IPTV 获取器项目修改而来。
 >
-> 适合已经将 IPTV 融合到内网的网络环境，融合方法参考：[河北联通，使用爱快路由器，将 IPTV 融入内网，实现回看](https://www.right.com.cn/forum/thread-8454754-1-1.html)。
+> 本分支（`heiptv-fn`）参考 [justinguo7777/jsydiptv](https://github.com/justinguo7777/jsydiptv)（MIT）的思路做了架构改造：单一 Python 服务、三套分组方案（默认 / 智能 / 自定义）、多播放器订阅与新版观看/订阅/设置页面。仅在河北联通 IPTV 环境下验证。
 
-> 目前仅在河北联通 IPTV 环境下测试通过，其他地区请自行验证。
+## 架构
+
+整个 Web 层只有一个 Python 进程（`server.py`，默认端口 **18123**，参考 jsydiptv）：
+
+- **静态服务**：`/ui/*` 新前端、旧页面（`sources.html`、`playlists.html`、`channels/`、`logo/`）、M3U / EPG / JSON 文件；
+- **JSON API**：`/api/status`、`/api/channels`、`/api/programs`、`/api/layout`、`/api/subscriptions` 等；
+- **进程内调度**：每天 01:00 / 13:00 执行 `iptv.py`，01:01 / 13:01 执行 `getlogo.py`；
+- **FongMi 按天节目单**：`/epg/<频道ID>/<YYYY-MM-DD>.json`。
+
+不再需要 lighttpd、supervisord、admin.py、starttask.py。播放仍由局域网内的 [rtp2httpd](https://github.com/stackia/rtp2httpd) 承担（组播转单播、RTSP 回看、FCC），本服务只做抓取、生成、页面与管理接口。
 
 ## 功能特性
 
-- **频道与节目单**：从 IPTV 服务器获取频道列表和 8 天 EPG，生成 `PL.xml` / `PL.xml.gz`
-- **多种播放列表**：生成内网/外网直播、回看、组播源和酷9直播+回看 M3U
-- **FCC 快速换台**：直播和组播地址自动附加 FCC 参数，支持华为/电信 FCC 协议
-- **Web 管理台**：我的频道首页、播放列表管理、M3U 预览、频道列表、Logo 预览和管理弹窗
-- **浏览器播放**：弹窗内嵌 rtp2httpd 播放器，支持 `#频道名` 直达
-- **管理接口**：状态、立即刷新、日志和只读配置（需要 `ADMIN_TOKEN`）
-- **定时任务**：每天 01:00 / 13:00 自动更新频道和 Logo
-- **两种部署方式**：Docker Compose 或 systemd + venv + lighttpd
+- **频道与 8 天节目单**：鉴权拉取河北联通频道与节目单，生成 `PL.xml` / `PL.xml.gz`
+- **三套分组方案并存**
+  - 默认：沿用现有 `get_group_title()`（台号 + 名称）规则，旧文件与旧地址不变
+  - 智能：按内容分类，4K 置顶；央视 / 卫视 / 河北 / 地方 / 影视 / 少儿 / 体育 / 生活纪录 / 音乐戏曲 / 购物 / 其他
+  - 自定义：`config/layout.json`，支持规则、手动归组（可多组）、隐藏、组内/组排序、重新编号
+- **统一订阅产物**
+  - 智能 / 自定义：`Smart.m3u`、`SmartLive.m3u`、`SmartReplay.m3u`、`Mine.m3u`、`MineLive.m3u`、`MineReplay.m3u`
+  - 聚合配置：`fongmi.json`、`tvbox.json`
+  - 节目单：`PL.xml.gz`、FongMi 按天 `epg/{频道ID}/{YYYY-MM-DD}.json`、`programs.json`
+  - 旧产物全部保留：`Ku9.m3u`、`LanLive.m3u`、`LanReplay.m3u`、`Replay.m3u`、`NetLive.m3u`、`NetReplay.m3u`、`iptv.m3u`
+- **新版 Web 界面（`/`）**
+  - 观看：三套方案切换、搜索、收藏 / 最近 / 可回看 / 4K 筛选、当前/下一节目、节目单、rtp2httpd 播放器弹窗
+  - 订阅：按分组方案 / 按播放器两种视图，复制地址、预览文本、下载
+  - 设置：任务状态、管理令牌、日志、只读配置、自定义分组编辑器（改名/新建/删除/上下移、勾选归组、恢复自动、隐藏、组内拖动排序、预览、校验、保存并应用）
+- **可靠发布**：快照与渲染分离；暂存 → 校验 → 备份 → 原子替换；节目单条数异常减少时中止生成保留旧文件；已有 `layout.json` 无效时不覆盖
+- **部署**：Docker Compose、systemd 原生、飞牛 fnOS FPK 三种方式
 
-## 快速开始
+## 播放页说明
+
+新版观看页只借鉴 jsydiptv 的**页面交互**（频道卡片、节目单、收藏/最近、上一台/下一台等），播放内核继续使用 rtp2httpd 自带 `/player`（iframe 弹窗，保留“新窗口打开”兜底）：
+
+- 直播源是 `rtp://` 组播、回看是 `rtsp://`，浏览器无法直接播放；rtp2httpd 输出的是 HTTP MPEG-TS，不是 HLS，因此不使用 jsydiptv 的 hls.js + `/stream` 代理方案
+- 节目单里已播节目会标记“播放器回看”，实际回看请在 rtp2httpd 播放器内的节目单选择
+- iframe 被 `X-Frame-Options` 或外网 HTTPS 页面拦截时，使用弹窗右上角“新窗口打开”
+
+## 快速开始（Docker）
 
 ### 1. 克隆项目
 
 ```bash
-git clone https://github.com/qiangge1988/heiptv.git
+git clone -b heiptv-fn https://github.com/qiangge1988/heiptv.git
 cd heiptv
 ```
 
 ### 2. 获取鉴权参数
 
-使用 Wireshark 对 IPTV 机顶盒抓包，提取鉴权参数（详见 [抓包方法](#抓包方法)）：
+使用 Wireshark 抓包（参考原项目说明），然后：
 
 ```bash
 python3 extract_auth.py capture.txt
-```
-
-### 3. 配置环境变量
-
-```bash
-mkdir -p config output
+mkdir -p config output logs
 cp capture.env config/.env
-vim config/.env
 ```
 
-至少修改以下配置：
+编辑 `config/.env`，至少确认：
 
 ```env
 LAN_SERVER=部署本项目的服务器IP
-BOFANG_SERVER=组播转单播服务器IP（rtp2httpd）
-NET_SERVER=你的外网域名
+BOFANG_SERVER=rtp2httpd 所在服务器IP（组播转单播 + 浏览器播放器）
+NET_SERVER=你的外网域名（可留空）
+WEB_PORT=18123
 ADMIN_TOKEN=设置一个管理令牌
 ```
 
-- `LAN_SERVER`：部署本项目的服务器 IP，用于页面和 M3U
-- `BOFANG_SERVER`：组播转单播服务器 IP，使用 [rtp2httpd](https://github.com/stackia/rtp2httpd) 实现组播转单播，同时用于浏览器播放器
-- `NET_SERVER`：外网访问域名，没有外网需求可不改
-- `ADMIN_TOKEN`：管理接口令牌，用于“立即刷新”和查看日志；留空则禁用写操作和日志
-
-> `WEB_PATH` 和 `LOGO_PATH` 必须与 `lighttpd.conf` 的 `server.document-root` 一致，默认均为 `/app/output/lighttpd/root/`。如果旧配置写的是 `lighttps`，请改为 `lighttpd`；旧目录中的文件不会被 Web 服务读取，重新运行一次任务即可生成到新目录。
-
-### 4. 复制脚本到配置目录
+### 3. 复制脚本到 config 目录
 
 ```bash
-cp iptv.py admin.py getlogo.py rtspproxy.py starttask.py extract_auth.py config/
+cp iptv.py getlogo.py server.py grouping.py subscriptions.py heiptv_env.py extract_auth.py rtspproxy.py config/
 ```
 
-### 5. 启动服务
+> Docker 镜像已把新前端打包在 `/app/www`，无需复制 `web/`。`config/` 挂载到容器 `/app/config`，`output/` 为产物目录。
+
+### 4. 启动
 
 ```bash
 docker compose up -d
 ```
 
-> 构建镜像默认使用阿里云 apt/pip 镜像；海外网络可在 `Dockerfile` 顶部修改 `APT_MIRROR` 和 `PIP_INDEX_URL`。
->
-> 只更新 `iptv.py`、`admin.py`、`getlogo.py` 时，复制到 `config/` 后执行 `docker compose restart` 即可；修改 `lighttpd.conf`、`supervisord.conf` 或 `Dockerfile` 后需要执行 `docker compose build && docker compose up -d`。
+`docker-compose.yml` 默认映射 `18123:18123`，必须与 `config/.env` 的 `WEB_PORT` 一致；如修改端口，请同时修改 compose 的 ports 和 `.env`。
 
-### 6. 访问服务
+### 5. 访问
 
-| 服务 | 地址 | 说明 |
-|------|------|------|
-| 我的频道 | `http://your-ip:2000/` | 首页：分组侧栏、频道卡片、订阅地址和播放 |
-| 播放列表管理 | `http://your-ip:2000/sources.html` | M3U 文件卡片、预览和下载 |
-| M3U 预览 | `http://your-ip:2000/playlists.html` | 查看 M3U 文本并下载原文件 |
-| 频道列表（兼容页） | `http://your-ip:2000/channels/` | 按分组展示频道，支持搜索和筛选 |
-| Logo 预览 | `http://your-ip:2000/logo/` | Logo 缩略图网格、搜索和分组筛选 |
-| 浏览器播放器 | `http://BOFANG_SERVER:5140/player` | rtp2httpd 内置播放器（需配置 M3U） |
-
-> Web 页面由 `iptv.py` 生成：容器启动时立即执行一次，之后每天 01:00 / 13:00 更新。打开首页点击频道“播放”即可测试 rtp2httpd 浏览器播放。
-
-## 播放列表与 FCC
-
-### 生成的播放列表
-
-| 文件 | 用途 | 说明 |
-|------|------|------|
-| `LanLive.m3u` | 内网直播 | 通过 rtp2httpd 组播转单播 |
-| `iptv.m3u` | 组播源 | `rtp://` IGMP 组播地址，供 rtp2httpd 的 `external-m3u` 使用 |
-| `NetLive.m3u` | 外网直播 | 通过 `NET_SERVER` 访问 |
-| `LanReplay.m3u` | 内网回看 | 完整 `catchup-source`，兼容 rtp2httpd 回看，推荐优先使用 |
-| `Replay.m3u` | 普通回看 | `catchup="append"` 写法，不兼容 rtp2httpd 回看 |
-| `NetReplay.m3u` | 外网回看 | append 写法 |
-| `Ku9.m3u` | 酷9 直播+回看 | HTTP 直播主地址 + 完整 RTSP `catchup-source` |
-| `PL.xml.gz` | EPG 节目单 | 同时生成 `PL.xml` |
-
-播放列表地址示例：
-
-```text
-http://your-ip:2000/LanLive.m3u
-http://your-ip:2000/LanReplay.m3u
-http://your-ip:2000/Ku9.m3u
-http://your-ip:2000/PL.xml.gz
-```
-
-### FCC 快速换台
-
-`iptv.m3u`、`LanLive.m3u`、`NetLive.m3u` 和 `Ku9.m3u` 的直播地址会自动附带 FCC 参数：
-
-- FCC 服务器从频道配置的 `ChannelFCCIP` / `ChannelFCCPort` 提取
-- 端口为 `8027` 时自动附加 `fcc-type=huawei`，其余端口按默认电信协议处理
-- 设置 `FCC_ENABLED=0` 可关闭 FCC 参数；FCC 不可用时 rtp2httpd 会自动回退到组播
-
-生成结果示例：
-
-```text
-http://BOFANG_SERVER:5140/udp/239.253.92.83:8012?fcc=10.7.10.172:8027&fcc-type=huawei
-rtp://239.253.92.83:8012/?fcc=10.7.10.172:8027&fcc-type=huawei
-```
-
-rtp2httpd 需要能访问 FCC 服务器（多网卡时通常需指定 `upstream-interface-fcc` 或 `upstream-interface`）；如果 rtp2httpd 在 NAT 后且使用电信协议，还需配置 `fcc-listen-port-range` 和端口转发。
-
-验证 FCC 是否生效，拉取几秒流查看响应头：
-
-```bash
-curl -s -D - -o /dev/null --max-time 3 \
-  "http://BOFANG_SERVER:5140/udp/239.253.92.83:8012?fcc=10.7.10.172:8027&fcc-type=huawei"
-```
-
-- `R2H-FCC-Type: huawei`：参数已被 rtp2httpd 识别
-- `R2H-FCC-Status: active`：已通过 FCC 单播快速起播
-- `R2H-FCC-Status: fallback`：已回退组播，检查 rtp2httpd 到 FCC 服务器的网络和上游接口配置
-
-### 回看说明
-
-`LanReplay.m3u` 的主地址是 RTSP 回看源，rtp2httpd 会将其转换为 `/rtsp/...` 的 HTTP 流；`catchup-source` 是在同一地址后追加：
-
-```text
-playseek=${(b)yyyyMMddHHmmss}-${(e)yyyyMMddHHmmss}
-```
-
-原地址已有查询参数时使用 `&`，否则使用 `?`。把 rtp2httpd 的 `external-m3u` 指向 `LanReplay.m3u`，即可在播放器节目单里回看：
-
-```ini
-[global]
-external-m3u = http://服务器IP:2000/LanReplay.m3u
-external-m3u-update-interval = 3600
-```
-
-注意：
-
-- rtp2httpd 的回看入口在播放器的**节目单**里，不是直接点频道播放按钮；只有在节目单里选择已播出的节目时，才会使用 `catchup-source` 发起回看请求
-- 如果运营商使用的回看参数不是 `playseek`，需要相应修改 `iptv.py` 的生成逻辑
-- 旧版本生成的 `RtpReplay.m3u` 和 `Rtp2httpdReplay.m3u` 已不再生成；升级后请把 `external-m3u` 改为 `LanReplay.m3u`，旧文件可手动删除
-- 需要在浏览器或 VLC 中直接验证单条回看流时，可使用 rtp2httpd 的 `/rtsp/` 形式：
-
-```text
-http://BOFANG_SERVER:5140/rtsp/10.7.10.219:554/PLTV/.../723222.smil?原查询参数&playseek=YYYYMMDDHHMMSS-YYYYMMDDHHMMSS
-```
-
-### 酷9 播放列表
-
-`Ku9.m3u` 是给局域网酷9播放器准备的“直播 + 回看”列表：
-
-- 直播主地址：`http://BOFANG_SERVER:LIVE_PORT/udp/{IGMP}`（自动附带 FCC 参数）
-- 回看：每个频道带 `catchup="default"` 和完整 RTSP `catchup-source`
-- 时间参数：`playseek=${(b)yyyyMMddHHmmss}-${(e)yyyyMMddHHmmss}`
-- EPG：`PL.xml.gz`，在酷9的节目单设置里选择 **XML 解析**
-- 频道顺序按 M3U 顺序，酷9 不支持 `tvg-chno` 固定台号
-- 当前只生成局域网版本，外网版后续再单独做
-
-如果酷9直播打不开，先检查 `BOFANG_SERVER` 和 `LIVE_PORT` 是否可达；如果回看打不开，先确认 EPG 已加载并选择了已播出节目。
-
-### 自定义 M3U
-
-把自定义 `.m3u` / `.m3u8` 文件放到宿主机的 `output/lighttpd/root/` 目录；点击首页“立即刷新”或等待下一次定时任务后，它们会自动出现在播放列表卡片和 `playlists.html` 文本预览中，同样支持复制链接、预览和下载。
-
-## Web 页面
-
-所有页面由 `iptv.py` 在每次更新后生成，样式和脚本全部内联，不依赖外网资源，桌面和手机都可以直接打开。
-
-### 我的频道（首页）
-
-参考现代频道管理台布局，包含顶部导航（我的频道、播放列表、频道 Logo、设置、关于）、左侧分组栏（搜索、分组数量、快速筛选）、主区域的订阅地址切换/复制与频道卡片；支持浅色/深色主题和手机布局；顶部“立即刷新”和“状态 / 设置”调用管理接口。首页右上角的“状态 / 设置”弹窗显示任务状态、最近生成时间和刷新状态，提供“立即刷新”（顺序执行 `iptv.py` 和 `getlogo.py`）、管理令牌输入（只保存在当前浏览器会话）、只读配置（鉴权参数只显示“已设置”）和最近日志（需要管理令牌）。
-
-![我的频道首页](docs/web-home.png)
-
-### 播放列表管理
-
-`sources.html` 是播放列表文件卡片页，支持预览文本、下载原文件和复制地址。点击“预览”打开 `playlists.html`，用标签页查看 M3U 文本内容，显示文件大小和行数，并可下载原文件。
-
-![播放列表管理](docs/web-sources.png)
-
-### 频道 Logo 与频道列表
-
-`/logo/` 以网格展示频道图标，支持搜索和分组筛选，缺失图标显示占位。`/channels/` 按分组展示台号、频道名称和 Logo，支持按名称、台号搜索和按分组筛选。
-
-![频道 Logo](docs/web-logo.png)
-
-### 浏览器播放
-
-频道列表每行的“播放”按钮会打开弹窗，内嵌 rtp2httpd 的 `/player`，并带上 `#频道名` 直达对应频道；弹窗右上角提供“新窗口打开”，用于 iframe 被拦截时兜底。播放器自带频道侧栏，可切换频道、查看节目单和回看。
-
-![浏览器播放](docs/web-player.png)
-
-![播放器频道侧栏](docs/web-player-channels.png)
-
-播放器地址由 `BOFANG_SERVER` 和 `LIVE_PORT` 生成，例如：
-
-```text
-http://192.168.1.101:5140/player
-```
-
-rtp2httpd 需要先配置频道来源，例如把外部 M3U 指向本站：
-
-```ini
-[global]
-external-m3u = http://服务器IP:2000/iptv.m3u
-external-m3u-update-interval = 3600
-```
-
-> rtp2httpd 所在设备需要安装 `curl`、`uclient-fetch` 或 `wget` 之一，并能访问本项目的 M3U 地址。
-
-注意事项：
-
-- iframe 被 rtp2httpd 的 `X-Frame-Options` 或浏览器策略拦截时，使用弹窗右上角“新窗口打开”
-- 播放器依赖浏览器原生解码，E-AC3、HEVC 等编码可能无音频或黑屏；要全兼容需要转码
-- 外网 HTTPS 页面不能内嵌 HTTP 播放器，需要给 rtp2httpd 配置 HTTPS 反向代理；外网访问时 `BOFANG_SERVER` 也必须可达
-- 如果 rtp2httpd 启用了 `r2h-token`，需要自行把 token 加到播放器地址上
-
-> 页面文案和样式可在 `iptv.py` 的 `DASHBOARD_TEMPLATE`、`INDEX_TEMPLATE`（播放列表管理页）、`PLAYLISTS_TEMPLATE`、`CHANNELS_TEMPLATE`、`LOGO_TEMPLATE` 中调整；修改后重新运行一次任务即可生效。
-
-## 管理接口
-
-`admin.py` 是容器内的轻量管理服务，只监听 `127.0.0.1:8091`，由 lighttpd 通过 `/api/` 反向代理，不额外暴露端口。
-
-| 接口 | 说明 |
+| 地址 | 说明 |
 |------|------|
-| `GET /api/status` | 任务状态、最近更新时间、文件列表、磁盘空间 |
-| `GET /api/config` | 只读配置，敏感字段打码 |
-| `GET /api/logs?lines=200` | 最近日志（需要 `ADMIN_TOKEN`） |
-| `POST /api/refresh` | 立即执行一次频道和 Logo 更新（需要 `ADMIN_TOKEN`） |
+| `http://服务器IP:18123/` | 新版观看页（`#watch`） |
+| `http://服务器IP:18123/#subscriptions` | 订阅中心 |
+| `http://服务器IP:18123/#settings` | 设置 / 自定义分组 |
+| `http://服务器IP:18123/sources.html` | 旧版播放列表管理页（保留） |
+| `http://服务器IP:18123/playlists.html` | 旧版 M3U 文本预览页（保留） |
+| `http://服务器IP:18123/channels/` | 旧版频道列表页（保留） |
+| `http://服务器IP:18123/logo/` | 旧版 Logo 预览页（保留） |
+| `http://BOFANG_SERVER:5140/player` | rtp2httpd 内置播放器 |
 
-`ADMIN_TOKEN` 在 `.env` 中设置；留空时刷新和日志接口会拒绝请求。手动刷新和 `starttask.py` 使用同一组 `/tmp/heiptv-*.lock` 文件锁，避免定时任务和手动刷新同时运行。
+首次启动且没有频道快照时会自动抓取一次；之后每天定时更新，也可在设置页点“立即刷新”（需要 `ADMIN_TOKEN`）。
 
-## 抓包方法
+## 飞牛 fnOS 应用（FPK）
 
-### 步骤
-
-1. **安装 Wireshark**：从 [官网](https://www.wireshark.org/) 下载安装，具体使用方法请自行搜索学习
-2. **开始抓包**：打开 Wireshark，选择正确的网卡开始捕获
-3. **过滤 HTTP 流**：在显示过滤器中输入 `http`
-4. **定位鉴权数据**：在分组详情中搜索 `igmp`，找到包含 IGMP 关键字的 HTTP 记录，右键选择 **追踪 HTTP 流**
-5. **导出数据**：将追踪到的 HTTP 流另存为 `.txt` 文件（如 `capture.txt`）
-6. **提取参数**：运行 `python3 extract_auth.py capture.txt` 自动生成 `.env` 文件
-7. **修改配置**：编辑生成的 `.env` 文件，将内网/外网服务器地址改为你的实际地址
-
-### 抓包截图示例
-
-> 截图仅供参考，请以实际抓包环境为准。
-
-**过滤 HTTP 流：**
-
-![Wireshark 过滤 HTTP](docs/wireshark-filter.png)
-
-**追踪 HTTP 流：**
-
-![追踪 HTTP 流](docs/wireshark-follow.png)
-
-## 定时任务
-
-- `iptv.py`：每天 01:00、13:00 执行
-- `getlogo.py`：每天 01:01、13:01 执行
-
-## 常用命令
+`fpk/` 是飞牛 fnOS 原生应用包结构（参照 jsydiptv），`tools/build_fpk.sh` 负责打包：
 
 ```bash
-# 查看日志
-docker compose logs -f
-
-# 重启服务
-docker compose restart
-
-# 重新构建
-docker compose build && docker compose up -d
-
-# 手动重新生成页面和播放列表
-docker compose exec heiptv python3 /app/config/iptv.py
-
-# 停止服务
-docker compose down
+bash tools/build_fpk.sh
+# 产物：dist/heiptv-2.0.0.fpk
 ```
 
-## 原生部署（无 Docker）
+打包说明：
 
-项目也支持不使用 Docker，直接用 **systemd + Python venv + lighttpd** 运行。完整说明、迁移和回滚步骤见 [deploy/native/README.md](deploy/native/README.md)。
+- 运行时只需要系统 `python3`（3.8+）；`requests`、`python-dotenv` 会被 `pip install --target` 打进 `app/server/vendor/`（需要构建机可联网或通过 `FPK_VENDOR_DIR` 复用已有 vendor 目录）
+- 在飞牛应用中心选择“手动安装” `.fpk`，安装向导填写服务端口（默认 18123）
+- 安装后编辑应用配置目录（fnOS 注入的 `TRIM_PKGETC`）下的 `.env` 填写抓包参数（安装时会自动生成 `.env` 模板）；服务日志在 `TRIM_PKGVAR/logs/`，可在网页设置页查看
+- 应用启动时由 `cmd/main` 启动单个 `server.py` 进程（`HEIPTV_CONFIG_DIR=TRIM_PKGETC`、`WEB_PATH=TRIM_PKGVAR/output/lighttpd/root/` 等由启动脚本注入）；播放仍由局域网内的 rtp2httpd 负责
+- 需 fnOS 1.1.3100 或更新版本；FPK 的安装向导、桌面入口、升级/卸载需在真机验证
+- 不支持 `rtspproxy.py`（监听 554 需要特权）；如需要请在外部单独部署
+
+## 订阅产物
+
+| 文件 | 说明 |
+|------|------|
+| `Ku9.m3u` | 默认分组：HTTP 直播（rtp2httpd）+ RTSP `catchup-source`，通用 / 酷9 / FongMi / DIYP |
+| `Smart.m3u` | 智能分组：同上 |
+| `Mine.m3u` | 自定义分组：同上 |
+| `SmartLive.m3u` / `MineLive.m3u` | 纯直播（HTTP `/udp/` + FCC） |
+| `SmartReplay.m3u` / `MineReplay.m3u` | rtp2httpd 回看清单（RTSP 主地址 + catchup-source，供 `external-m3u`） |
+| `Smart_kodi.m3u` / `Mine_kodi.m3u` | Kodi 占位符（`${start:YmdHMS}`）清单，**阶段 2b，实机验证后补**；当前 `FPK`/服务不生成 |
+| `fongmi.json` | FongMi 配置：默认 / 智能 / 自定义三套直播 + 按天 EPG 模板 |
+| `tvbox.json` | TVBox / 影视仓配置：三套直播 + `PL.xml.gz` |
+| `epg/{频道ID}/{YYYY-MM-DD}.json` | FongMi 按天节目单（无节目时返回空 `epg_data`） |
+| `PL.xml` / `PL.xml.gz` | XMLTV 节目单 |
+| `channels.json` / `programs.json` | 供前端 API 与外部工具使用的频道清单 / 节目数据 |
+
+**回看占位符**：
+
+- AP 通用：`${(b)yyyyMMddHHmmss}` / `${(e)yyyyMMddHHmmss}`（现有 Ku9 / LanReplay 已验证）
+- 回看地址规则：`rtsp://...?...&playseek=${(b)yyyyMMddHHmmss}-${(e)yyyyMMddHHmmss}`（通过 rtp2httpd 或播放器处理）
+
+**FCC**：`iptv.m3u`、`LanLive.m3u`、`NetLive.m3u`、`Ku9.m3u` 以及新增的直播 / 通用清单自动附带 FCC 参数；端口 8027 自动加 `fcc-type=huawei`；`FCC_ENABLED=0` 可关闭。
+
+**外网版本**（`NetLive.m3u` / `NetReplay.m3u`）继续保留默认分组，新方案暂不额外生成外网文件。
+
+## 自定义分组（layout.json）
+
+- 文件位置：配置目录（Docker 为 `config/layout.json`，原生部署为 `/opt/heiptv/config/layout.json`，FPK 为 `TRIM_PKGETC/layout.json`）
+- 首次运行自动按“默认分组”生成种子，之后永不覆盖；已有文件无效时不会自动覆盖，渲染会退回种子并提示
+- 界面编辑（设置页）只做：分组改名 / 新建 / 删除 / 上下移、频道勾选归组（可多选）/ 恢复自动 / 隐藏、组内排序、预览校验、保存并应用；保存后立即重渲染 `Mine*.m3u`（不重新抓取上游）
+- 高级规则可直接编辑 `layout.json`（保存后重新运行/触发更新）：
+
+```json
+{
+  "version": 1,
+  "seeded_from": "default",
+  "groups": [
+    {
+      "id": "g1",
+      "title": "央视",
+      "multi": false,
+      "rules": [{ "type": "default_group", "value": "央视台" }],
+      "order": ["1", "5"]
+    }
+  ],
+  "placements": { "30": [], "1": ["g1"] },
+  "hide": [],
+  "order": [],
+  "renumber": false
+}
+```
+
+规则类型（`groups[].rules`、`hide`、`order`）：
+
+| type | 字段 | 说明 |
+|------|------|------|
+| `channel` | `id` | 指定频道（`UserChannelID`） |
+| `default_group` | `value` | 属于默认分组的频道（如 `央视台`、`全国卫视`） |
+| `match` | `field`（`name` / `num`）、`op`（`contains` / `equals` / `regex`）、`value` | 按频道名或台号匹配 |
+| `flag` | `flag`（`has_catchup` / `has_fcc` / `name_4k`） | 按能力或名称标记匹配 |
+
+语义：
+
+- 自动规则只把频道放进**第一个命中**的分组；`groups[].multi=true` 的组会额外收录后续命中；
+- `placements` 显式指定覆盖自动规则；值为空数组 `[]` 表示隐藏该频道；
+- `hide` 规则命中的频道隐藏（显式 `placements` 优先）；
+- 未命中任何分组的频道落末尾“其他”（`id: :other`）；
+- `groups[].order` 是组内手动顺序；`order` 顶层为按规则置顶排序；`renumber=true` 时 `tvg-chno` 按输出顺序重排（`tvg-id` 不变）；
+- 限制：最多 50 组、标题 ≤ 24 字、规则 ≤ 500 条、频道引用 ≤ 4096 项、文件 ≤ 256 KB；分组 id 仅限字母数字下划线短横线；
+- 校验失败时拒绝保存并返回具体错误。
+
+对自定义分组的改动如需**批量导入/恢复**，可直接编辑 `config/layout.json` 后在设置页点“校验并查看预览”或再次更新。
+
+## 管理接口（`server.py`，同源 `/api/`）
+
+写操作（POST）需要请求头 `X-Admin-Token: <ADMIN_TOKEN>` 或 `Authorization: Bearer <ADMIN_TOKEN>`；`ADMIN_TOKEN` 为空时写接口、日志接口拒绝请求。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|------|------|------|------|
+| GET | `/api/status` | 无 | 任务状态、最近更新时间、快照/文件、渲染校验结果、调度状态 |
+| GET | `/api/config` | 无 | 只读配置（鉴权敏感项只返回“已设置 / 未设置”） |
+| GET | `/api/logs?lines=200` | 需要 | 频道任务、Logo 任务、服务日志、手动刷新日志（已脱敏） |
+| POST | `/api/refresh` | 需要 | 立即执行 `iptv.py` + `getlogo.py`（异步，文件锁防并发） |
+| GET | `/api/channels?scheme=default\|smart\|mine` | 无 | 频道列表：分组、Logo、当前/下一节目、回看/FCC/4K 标记、直播地址 |
+| GET | `/api/programs?id=<频道ID>&date=YYYY-MM-DD` | 无 | 某频道某日节目单 |
+| GET | `/api/layout` | 无 | 读取 `layout.json`、默认种子与当前方案预览 |
+| POST | `/api/layout` | 需要 | 校验并保存 `layout.json`，随后离线重渲染 `Mine*.m3u`；`?preview=1` 只校验/预览不落盘 |
+| GET | `/api/subscriptions` | 无 | 订阅产物清单：按分组方案 / 按播放器两种视图的地址、大小、更新时间 |
+
+节点端（FongMi）：`GET /epg/<频道ID>/<YYYY-MM-DD>.json`，无数据返回 `{"date":"...","epg_data":[]}`，不返回 404。
+
+## 环境变量
+
+| 变量 | 说明 |
+|------|------|
+| `IPTV_SERVER` | IPTV 服务器地址（抓包提取） |
+| `RTSP_SERVER_IP` | RTSP 服务器 IP |
+| `USER_ID` / `AUTHENTICATOR` / `USER_TOKEN` / `STB_ID` / `MAC` / `STB_VERSION` / `AREA_ID` | 鉴权参数（抓包提取） |
+| `USER_TOKEN_SERVICE` / `TEMP_KEY` / `STB_ID_SHORT` | 服务入口参数（抓包提取） |
+| `LAN_SERVER` | 内网服务器地址（页面和 M3U 使用） |
+| `BOFANG_SERVER` | rtp2httpd 服务器 IP（组播转单播 + 浏览器播放器） |
+| `NET_SERVER` | 外网服务器域名（旧外网清单使用） |
+| `WEB_PORT` | 服务监听与公开端口，**默认 18123** |
+| `LIVE_PORT` | rtp2httpd 直播端口，默认 5140 |
+| `REPLAY_PORT` | 回看端口，默认 554 |
+| `FCC_ENABLED` | 是否附加 FCC 快速换台参数，默认 `1` |
+| `ADMIN_TOKEN` | 管理令牌，刷新/日志/分组保存需要；留空禁用写操作 |
+| `WEB_PATH` | Web 根目录（默认 `/app/output/lighttpd/root/`，名称保留兼容旧配置） |
+| `LOGO_PATH` | Logo 目录（默认 `WEB_PATH/logo/`） |
+| `HEIPTV_SCHEDULE_ENABLED` | 是否启用进程内定时任务（默认启用；FPK 由应用配置开关） |
+| `HEIPTV_INITIAL_REFRESH` | 启动时刷新策略：`auto`（无快照才抓，默认）/ `always` / `0` |
+
+> 修改 `.env` 后需要重启服务（`docker compose restart` 或 `systemctl restart heiptv-server` / 在应用中心重启），因为 `load_dotenv` 不会覆盖已加载的进程环境。
+
+## 原生部署（systemd，无 Docker）
 
 ```bash
 cd /opt/heiptv
 sudo bash deploy/native/install.sh
 ```
 
-安装后编辑 `/opt/heiptv/config/.env`，确认 `WEB_PATH`、`LOGO_PATH` 和 `ADMIN_TOKEN`，再执行首次抓取：
+安装脚本会：创建 venv（`requests`、`python-dotenv`）、复制脚本与 `web/` 到 `config/` 与 `config/www/`、生成并启用单一 `heiptv-server.service`、清理旧版 lighttpd/admin/timer 服务。详细迁移与回滚见 [deploy/native/README.md](deploy/native/README.md)。
+
+## 飞牛应用包（FPK）开发
 
 ```bash
-sudo systemctl start heiptv-iptv.service
-sudo systemctl start heiptv-logo.service
+# 从仓库根目录打包（需 python3 + pip；可联网或设置 FPK_VENDOR_DIR 复用依赖）
+bash tools/build_fpk.sh
 ```
 
-Docker 和原生是两套可选的部署方式，**任选其一运行**即可，不需要同时运行。切换时先停掉当前方式；Docker 文件会保留，方便回滚。
+产物 `dist/heiptv-<version>.fpk`；版本号取自 `fpk/manifest`。`fpk/` 目录包含：
+
+```text
+fpk/
+├── manifest             # appname=heiptv, service_port=18123
+├── ICON.PNG / ICON_256.PNG
+├── cmd/                 # main（启停/状态）、install_*/upgrade_*/uninstall_*、config_init/config_callback
+├── config/              # privilege（以 heiptv 应用用户运行）、resource
+├── wizard/              # install（只填端口）、config（端口 + 调度开关）
+└── ui/                  # 桌面入口配置与图标
+```
+
+`cmd/main` 从 `$TRIM_PKGETC/config.json` 读取端口与调度开关，启动单个 `server.py`，并把 `HEIPTV_*`、`WEB_PATH`、`PYTHONPATH(=TRIM_APPDEST/server/vendor)` 注入进程；`cmd/config_callback` 写入 `config.json`。FPK 运行期不依赖系统 pip 包，前端在 `$TRIM_APPDEST/www`。
 
 ## 目录结构
 
 ```text
 heiptv/
-├── Dockerfile           # Docker 镜像定义
-├── docker-compose.yml   # 容器编排配置
-├── supervisord.conf     # 进程管理配置
-├── lighttpd.conf        # Web 服务器配置
-├── .env.example         # 环境变量模板
-├── .gitignore           # Git 忽略规则
-├── extract_auth.py      # 抓包参数提取脚本
-├── iptv.py              # IPTV 频道和节目单获取
-├── admin.py             # 轻量管理接口（状态/刷新/日志/配置）
+├── server.py            # 单一 HTTP 服务：静态 + /api + 调度（默认 18123）
+├── iptv.py              # 抓取频道/节目单，生成旧产物与新订阅
+├── grouping.py          # 分组引擎：default / smart / mine，layout 校验与种子
+├── subscriptions.py     # 统一订阅生成、按天 EPG、暂存校验发布与备份
+├── heiptv_env.py        # 路径解析（Docker / systemd / fnOS TRIM_*）
 ├── getlogo.py           # 频道 Logo 下载
-├── rtspproxy.py         # RTSP 代理服务器
-├── starttask.py         # 定时任务调度器（Docker 方式）
-├── deploy/native/       # 原生部署：systemd/lighttpd/安装脚本
-├── config/              # 配置目录（挂载到容器 /app/config）
-│   ├── .env             # 环境变量配置（需手动创建）
-│   └── *.py             # 脚本副本
-├── output/              # 输出目录（挂载到容器 /app/output）
-│   └── lighttpd/root/
-│       ├── index.html   # 我的频道首页
-│       ├── sources.html # 播放列表管理页
-│       ├── playlists.html # M3U 文本预览页
-│       ├── status.json  # 管理状态快照
-│       ├── channels/    # 频道列表页（兼容页）
-│       ├── logo/        # Logo 预览页和图标
-│       ├── LanLive.m3u  # 内网直播（组播转单播）
-│       ├── iptv.m3u     # 组播源
-│       ├── NetLive.m3u  # 外网直播
-│       ├── LanReplay.m3u # 内网回看（完整 catchup，兼容 rtp2httpd）
-│       ├── Replay.m3u   # 普通回看（append，不兼容 rtp2httpd）
-│       ├── NetReplay.m3u # 外网回看
-│       ├── Ku9.m3u      # 酷9 直播+回看
-│       └── PL.xml.gz    # EPG 节目单（同时生成 PL.xml）
-└── docs/                # 文档截图
+├── rtspproxy.py         # 可选 RTSP 代理（默认不启动）
+├── extract_auth.py      # 抓包参数提取
+├── web/                 # 新前端：index.html / app.css / app.js
+├── fpk/                 # 飞牛 fnOS 应用包源文件
+├── tools/build_fpk.sh   # FPK 打包脚本
+├── tests/               # 分组 / 订阅 / 服务端单元测试
+├── deploy/native/       # systemd 原生部署（install.sh、unit 模板）
+├── Dockerfile
+├── docker-compose.yml
+├── .env.example
+└── docs/                # 方案文档与旧截图
 ```
 
-## 环境变量说明
+`output/lighttpd/root/` 目录名保留自旧版（虽然不再使用 lighttpd），以兼容已有 `.env` 的 `WEB_PATH`。产物目录结构：
 
-| 变量 | 说明 |
-|------|------|
-| `IPTV_SERVER` | IPTV 服务器地址（自动提取） |
-| `RTSP_SERVER_IP` | RTSP 服务器 IP |
-| `USER_ID` | 用户 ID（自动提取） |
-| `AUTHENTICATOR` | 鉴权令牌（自动提取） |
-| `USER_TOKEN` | 用户 Token（自动提取） |
-| `STB_ID` | 机顶盒 ID（自动提取） |
-| `MAC` | 机顶盒 MAC 地址（自动提取） |
-| `STB_VERSION` | 机顶盒版本（自动提取） |
-| `AREA_ID` | 区域 ID（自动提取） |
-| `USER_TOKEN_SERVICE` | 服务入口 Token（自动提取） |
-| `TEMP_KEY` | 临时密钥（自动提取） |
-| `LAN_SERVER` | 内网服务器地址（需手动修改，页面和 M3U 使用） |
-| `BOFANG_SERVER` | 组播转单播服务器 IP（需手动修改，同时用于浏览器播放器） |
-| `NET_SERVER` | 外网服务器域名（需手动修改） |
-| `ADMIN_TOKEN` | 管理接口令牌，刷新和日志需要；留空则禁用 |
-| `WEB_PORT` | Web 服务端口，默认 2000 |
-| `LIVE_PORT` | 直播端口，默认 5140（rtp2httpd 播放器同端口） |
-| `FCC_ENABLED` | 为直播地址附加 FCC 快速换台参数，默认 `1` 启用 |
-| `REPLAY_PORT` | 回看端口，默认 554 |
+```text
+output/lighttpd/root/
+├── index.html（旧首页，服务拦截 / 时返回新前端；旧页面仍保留）
+├── sources.html / playlists.html / channels/ / logo/
+├── LanLive.m3u / LanReplay.m3u / Replay.m3u / Ku9.m3u / NetLive.m3u / NetReplay.m3u / iptv.m3u
+├── Smart.m3u / SmartLive.m3u / SmartReplay.m3u
+├── Mine.m3u / MineLive.m3u / MineReplay.m3u
+├── fongmi.json / tvbox.json / channels.json / programs.json
+├── PL.xml / PL.xml.gz
+├── epg/{频道ID}/{YYYY-MM-DD}.json
+└── status.json
+output/.cache/snapshot.json     # 频道/节目快照与渲染状态（不在 Web 根目录）
+output/.staging/                # 发布暂存
+output/.backup/                 # 最近 3 次备份
+```
 
-## 改进说明
+## 定时任务
 
-本项目在原版基础上进行了以下改进：
+- 频道 / 节目单：每天 **01:00**、**13:00**
+- Logo：每天 **01:01**、**13:01**
+- 首次启动且 `snapshot.json` 不存在时自动抓取一次（设置 `HEIPTV_INITIAL_REFRESH=0` 关闭）
+- 文件锁：`/tmp/heiptv-iptv.lock`、`/tmp/heiptv-logo.lock`（与手动刷新共用）
 
-**架构与部署**
+## 测试
 
-- 配置管理：硬编码参数改为 `.env` 文件管理，便于维护
-- 代码结构：使用面向对象重构，提高可维护性
-- 容器化与进程管理：使用 Dockerfile + docker-compose 简化部署，supervisord 替代 shell 脚本管理进程
-- 原生部署：新增 systemd + venv + lighttpd 部署方案
-- 镜像优化：使用 Ubuntu 22.04 基础镜像，脚本通过 volume 挂载便于更新
-- 参数提取：新增抓包参数自动提取脚本
-- 错误修复：修复 IP 替换、RTSP 代理等多项 Bug，修正 `lighttps` 拼写错误为 `lighttpd`
+```bash
+python3 -m unittest discover -s tests -v
+```
 
-**Web 界面**
+覆盖：智能 / 默认 / 自定义分组与 layout 校验、快照构建、订阅产物与发布备份、校验失败保留旧文件、HTTP API / 静态服务 / 受保护写接口 / 按天 EPG。
 
-- 我的频道首页：参考现代管理台布局，增加分组侧栏、频道卡片、订阅地址和主题切换
-- 播放列表管理：M3U 文件卡片、文本预览和下载原文件
-- 频道列表与 Logo 预览：支持搜索、分组筛选和缺图占位
-- 浏览器播放：频道列表可直接弹窗播放 rtp2httpd 流，支持 `#频道名` 直达
-- 管理接口：新增状态、立即刷新、日志和只读配置接口，使用 `ADMIN_TOKEN` 保护写操作
+## 常见问题
 
-**播放列表与协议**
+- **端口不对 / 页面打不开**：确认 `.env` 的 `WEB_PORT` 与 `docker-compose.yml` 的 `ports` 一致（默认 18123）；原生部署通过 `install.sh` 读取 `.env` 并启动 `heiptv-server`。
+- **`/api/refresh` 403 / 保存分组 403**：先设置 `ADMIN_TOKEN`，在设置页填写管理令牌（只保存在当前浏览器会话）。
+- **新订阅或自定义分组未生效**：播放器有订阅缓存，在播放器中手动刷新订阅；rtp2httpd 的 `external-m3u-update-interval` 控制刷新间隔。
+- **rtp2httpd 回看**：`external-m3u` 指向 `LanReplay.m3u` / `SmartReplay.m3u` / `MineReplay.m3u`；回看入口在播放器节目单里。
+- **FongMi / TVBox 配置地址**：`http://LAN_SERVER:18123/fongmi.json` / `tvbox.json`；FongMi 节目单使用 `/epg/{id}/{date}.json`。
+- **旧页面是否还会保留**：`sources.html`、`playlists.html`、`channels/`、`logo/` 仍由 `iptv.py` 生成并可直接访问，后续视效果决定去留。
+- **飞牛应用 `.env` 在哪**：应用配置目录（fnOS 的 `TRIM_PKGETC`）下的 `.env`；安装后首次生成模板，用 SSH/文件管理编辑后重启应用。
 
-- 回看列表：`LanReplay.m3u` 内网回看（完整 catchup-source，兼容 rtp2httpd）；`Replay.m3u` 普通回看（append，不兼容 rtp2httpd）
-- 酷9 播放列表：新增 `Ku9.m3u`，HTTP 直播 + 完整 RTSP catchup-source，适配局域网酷9
-- FCC 快速换台：内网直播、外网直播、组播源和酷9直播地址自动附带 FCC 参数，支持华为/电信 FCC 协议
-- 自定义 M3U：放在 Web 根目录的 m3u/m3u8 文件会自动进入播放列表卡片和文本预览
+## 致谢与许可
 
-**稳定性**
-
-- 并发下载：Logo 下载改为多线程并发，提升效率
-- 输出稳定性：M3U、EPG 和 Web 页面改为临时文件写入后原子替换，更新期间不会读到半截文件
-- 缓存优化：播放列表和节目单使用 no-cache，Logo 图片允许缓存一天
-- 任务锁：手动刷新和定时任务共用文件锁，避免同时抓取频道和下载 Logo
-
-## 免责声明
-
-> 由于本人没有 RTSP 代理的需求，关于 `rtspproxy.py` 的部分仅供参考，需自行研究适配。
-
-## 参考与致谢
-
-- 原始项目来自恩山论坛：[不要浪费家里免费的IPTV线路，回看真的很简单](https://www.right.com.cn/forum/thread-8438394-1-1.html)
-- 原 Docker 镜像：`xinjiawei1/heiptv:4.1.38`
-- 组播转单播方案：[rtp2httpd](https://github.com/stackia/rtp2httpd)
-- 感谢原作者的辛勤开发和无私分享
-
-## License
-
-MIT
+- 原 IPTV 获取器项目源自恩山论坛，本仓库基于 `qiangge1988/heiptv` 及其上游 `xinjiawei1/heiptv` 改造
+- 分组方案、订阅结构、FPK 应用结构参考 [justinguo7777/jsydiptv](https://github.com/justinguo7777/jsydiptv)（MIT License）

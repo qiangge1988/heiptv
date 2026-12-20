@@ -1,0 +1,21 @@
+appname=heiptv
+version=2.0.0
+display_name=HEIPTV
+desc=河北联通 IPTV 直播源 / 回看 / 节目单自动更新。定时从河北联通 EPG 接口拉取频道表与节目单，生成 M3U、FongMi / TVBox 订阅与 XMLTV 节目单，内置观看、订阅和自定义分组页面。播放依赖局域网内的 rtp2httpd，并需在配置目录 .env 中填写抓包鉴权参数。
+source=thirdparty
+platform=all
+
+maintainer=godwang
+maintainer_url=https://github.com/qiangge1988/heiptv
+
+os_min_version=1.1.3100
+
+desktop_uidir=ui
+desktop_applaunchname=heiptv.main
+
+micro_app=true
+
+ctl_stop=true
+service_port=18123
+checkport=true
+changelog=2.0.0：改为单一 Python 服务；新增智能 / 自定义分组、FongMi / TVBox / 按天 EPG 订阅、新版观看 / 订阅 / 设置页面；移除 lighttpd 与 supervisord 依赖。

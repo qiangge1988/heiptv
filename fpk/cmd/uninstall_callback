@@ -1,0 +1,7 @@
+#!/bin/bash
+# 卸载后：只清运行残留
+set -u
+echo "$(date '+%F %T') uninstall_callback" >> "${TRIM_PKGVAR:-/tmp}/install.log" 2>/dev/null
+rm -rf "${TRIM_PKGVAR}/output/.staging" "${TRIM_PKGVAR}/output/.backup" 2>/dev/null
+rm -f "${TRIM_PKGVAR}/app.pid" 2>/dev/null
+exit 0

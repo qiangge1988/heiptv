@@ -1,0 +1,34 @@
+#!/bin/bash
+# 安装完成：准备目录、首次 .env 模板与 config.json
+set -u
+LOG="${TRIM_PKGVAR:-/tmp}/install.log"
+mkdir -p "${TRIM_PKGVAR:-/tmp}" "${TRIM_PKGETC:-/tmp}" \
+    "${TRIM_PKGVAR:-/tmp}/logs" "${TRIM_PKGVAR:-/tmp}/output/lighttpd/root/logo" 2>/dev/null
+echo "$(date '+%F %T') install_callback" >> "$LOG"
+
+SELF_DIR="$(dirname "$(readlink -f "$0")")"
+
+# 首次安装写入 .env 模板（已有 .env 时覆盖升级保留）
+if [ ! -f "${TRIM_PKGETC}/.env" ]; then
+    for src in "${TRIM_APPDEST:-}/server/.env.example" \
+               "$(dirname "$SELF_DIR")/app/server/.env.example"; do
+        if [ -f "$src" ]; then
+            cp "$src" "${TRIM_PKGETC}/.env" && chmod 600 "${TRIM_PKGETC}/.env" 2>/dev/null
+            echo "已创建 .env 模板: ${TRIM_PKGETC}/.env" >> "$LOG"
+            break
+        fi
+    done
+fi
+
+# 首次安装用安装向导的值生成 config.json；已存在则保留
+if [ ! -f "${TRIM_PKGETC}/config.json" ]; then
+    if [ -x "$SELF_DIR/config_callback" ]; then
+        sh "$SELF_DIR/config_callback" >> "$LOG" 2>&1 || {
+            echo "初始化配置失败，请检查端口设置。" > "${TRIM_TEMP_LOGFILE:-/dev/stderr}"
+            exit 1
+        }
+    fi
+fi
+
+echo "$(date '+%F %T') install_callback done" >> "$LOG"
+exit 0

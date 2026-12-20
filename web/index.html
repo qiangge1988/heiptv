@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>HEIPTV · 河北联通 IPTV</title>
+<link rel="stylesheet" href="/ui/app.css">
+<script defer src="/ui/app.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#main">跳到主要内容</a>
+<header class="topbar">
+  <a class="brand" href="#watch" aria-label="HEIPTV 首页">
+    <span class="brand-mark" aria-hidden="true">H</span>
+    <span class="brand-text"><strong>HEIPTV</strong><small>河北联通 IPTV</small></span>
+  </a>
+  <nav class="nav" aria-label="主导航">
+    <a class="nav-link" data-page="watch" href="#watch">观看</a>
+    <a class="nav-link" data-page="subscriptions" href="#subscriptions">订阅</a>
+    <a class="nav-link" data-page="settings" href="#settings">设置</a>
+  </nav>
+  <div class="top-status" id="topStatus" aria-live="polite">
+    <span class="dot" id="statusDot"></span><span id="statusText">加载中…</span>
+  </div>
+</header>
+
+<main id="main">
+  <!-- 观看 -->
+  <section class="page" id="page-watch" aria-label="观看" hidden>
+    <div class="card watch-toolbar">
+      <div class="segmented" id="schemeTabs" role="group" aria-label="分组方案">
+        <button type="button" data-scheme="default">默认</button>
+        <button type="button" data-scheme="smart">智能</button>
+        <button type="button" data-scheme="mine">自定义</button>
+      </div>
+      <div class="searchbox">
+        <input id="searchInput" type="search" placeholder="搜索频道名或台号" aria-label="搜索频道名或台号">
+      </div>
+      <div class="filters" id="watchFilters" role="group" aria-label="频道筛选">
+        <button type="button" class="chip on" data-filter="all">全部</button>
+        <button type="button" class="chip" data-filter="fav">收藏</button>
+        <button type="button" class="chip" data-filter="recent">最近</button>
+        <button type="button" class="chip" data-filter="catchup">可回看</button>
+        <button type="button" class="chip" data-filter="uhd">4K</button>
+      </div>
+      <div class="toolbar-meta" id="watchMeta"></div>
+    </div>
+    <p class="hint scheme-hint" id="schemeHint"></p>
+    <div class="watch-grid">
+      <section class="card channel-panel" aria-label="频道列表">
+        <div id="channelList" class="channel-list"><div class="empty">加载频道中…</div></div>
+      </section>
+      <aside class="card guide-panel" aria-label="节目单" id="guidePanel">
+        <div class="guide-head">
+          <div>
+            <h2 id="guideTitle">选择频道</h2>
+            <p class="muted small" id="guideSub">点击左侧频道查看节目单</p>
+          </div>
+          <button type="button" class="btn primary small" id="guidePlayBtn" disabled>播放</button>
+        </div>
+        <div class="guide-controls">
+          <button type="button" class="btn small" id="guidePrevDay" aria-label="前一天">‹</button>
+          <input type="date" id="guideDate" aria-label="节目单日期">
+          <button type="button" class="btn small" id="guideNextDay" aria-label="后一天">›</button>
+          <span class="muted small" id="guideTodayBadge"></span>
+        </div>
+        <div id="guideList" class="guide-list"><div class="empty">选择左侧频道查看节目单</div></div>
+        <p class="hint">直播与回看由 rtp2httpd 播放器提供；已播节目请打开播放器，在播放器内的节目单里选择回看。</p>
+      </aside>
+    </div>
+  </section>
+
+  <!-- 订阅 -->
+  <section class="page" id="page-subscriptions" aria-label="订阅" hidden>
+    <div class="section-head">
+      <div>
+        <h1>订阅</h1>
+        <p class="muted">复制地址到播放器，或预览、下载订阅文件。</p>
+      </div>
+      <div class="segmented" id="subViewTabs" role="group" aria-label="订阅视图">
+        <button type="button" data-view="by_scheme">按分组方案</button>
+        <button type="button" data-view="by_player">按播放器</button>
+      </div>
+    </div>
+    <div id="subContent"><div class="empty">加载订阅地址中…</div></div>
+  </section>
+
+  <!-- 设置 -->
+  <section class="page" id="page-settings" aria-label="设置" hidden>
+    <div class="section-head">
+      <div>
+        <h1>设置</h1>
+        <p class="muted">任务状态、管理令牌、自定义分组与只读配置。</p>
+      </div>
+    </div>
+    <div class="settings-grid">
+      <section class="card" id="statusCard" aria-label="任务状态">
+        <div class="card-head"><h2>任务状态</h2><button type="button" class="btn small" id="reloadStatusBtn">刷新</button></div>
+        <div class="stat-grid" id="statGrid"></div>
+        <div class="token-row">
+          <label for="tokenInput">管理令牌（仅保存在当前浏览器会话）</label>
+          <div class="inline">
+            <input id="tokenInput" type="password" autocomplete="off" placeholder="ADMIN_TOKEN">
+            <button type="button" class="btn small" id="saveTokenBtn">保存</button>
+            <button type="button" class="btn small ghost" id="clearTokenBtn">清除</button>
+          </div>
+        </div>
+        <div class="actions">
+          <button type="button" class="btn primary" id="refreshBtn">立即刷新</button>
+        </div>
+        <p class="hint" id="refreshHint"></p>
+      </section>
+
+      <section class="card" id="logsCard" aria-label="最近日志">
+        <div class="card-head"><h2>最近日志</h2><button type="button" class="btn small" id="loadLogsBtn">读取日志</button></div>
+        <div id="logsBox"><div class="empty">输入管理令牌后读取日志</div></div>
+      </section>
+
+      <section class="card" id="configCard" aria-label="只读配置">
+        <div class="card-head"><h2>只读配置</h2><button type="button" class="btn small" id="reloadConfigBtn">刷新</button></div>
+        <div id="configBox" class="config-grid"></div>
+      </section>
+
+      <section class="card layout-card" id="layoutCard" aria-label="自定义分组">
+        <div class="card-head">
+          <h2>自定义分组</h2>
+          <span class="hint" id="layoutStatus"></span>
+        </div>
+        <p class="hint">保存后立即重新生成 <code>Mine*.m3u</code>（不重新抓取上游）。可调整分组顺序、组内顺序与频道归组；规则级隐藏请直接编辑 <code>layout.json</code>。</p>
+        <div class="layout-grid">
+          <div class="layout-groups">
+            <div class="sub-head">
+              <h3>分组</h3>
+              <button type="button" class="btn small primary" id="addGroupBtn">新建分组</button>
+            </div>
+            <div id="layoutGroupList" class="layout-group-list"><div class="empty">加载中…</div></div>
+            <div class="preview-box">
+              <h3>预览</h3>
+              <div id="layoutPreviewStats" class="muted small">—</div>
+              <div id="layoutPreviewGroups" class="preview-groups"></div>
+            </div>
+          </div>
+          <div class="layout-channels">
+            <div class="sub-head">
+              <h3 id="groupPanelTitle">全部频道</h3>
+              <button type="button" class="btn small ghost" id="showAllChannelsBtn" hidden>返回全部频道</button>
+            </div>
+            <div class="inline layout-search-row">
+              <input id="layoutSearch" type="search" placeholder="搜索频道名 / 台号" aria-label="搜索频道">
+              <span class="hint" id="groupPanelHint">点击频道上的「分组」调整归组</span>
+            </div>
+            <div id="layoutChannelList" class="layout-channel-list"></div>
+          </div>
+        </div>
+        <div class="actions sticky-actions">
+          <button type="button" class="btn primary" id="saveLayoutBtn">保存并应用</button>
+          <button type="button" class="btn" id="previewLayoutBtn">校验并查看预览</button>
+          <button type="button" class="btn ghost" id="resetLayoutBtn">恢复默认种子</button>
+          <span class="hint" id="layoutMessage" role="status"></span>
+        </div>
+      </section>
+    </div>
+  </section>
+</main>
+
+<!-- 播放器弹窗 -->
+<div class="modal" id="playerModal" hidden>
+  <div class="modal-card player-card" role="dialog" aria-modal="true" aria-labelledby="playerTitle">
+    <div class="modal-head">
+      <h3 id="playerTitle">播放</h3>
+      <div class="inline">
+        <a class="btn small" id="playerNewWindow" href="#" target="_blank" rel="noopener">新窗口打开</a>
+        <button type="button" class="btn small ghost" data-close="playerModal">关闭</button>
+      </div>
+    </div>
+    <div class="player-frame-wrap">
+      <iframe id="playerFrame" title="rtp2httpd 播放器" allow="autoplay; fullscreen" allowfullscreen></iframe>
+    </div>
+    <p class="hint">若画面被浏览器或 rtp2httpd 的 X-Frame-Options 拦截，请点击“新窗口打开”。</p>
+  </div>
+</div>
+
+<!-- 文本预览弹窗 -->
+<div class="modal" id="previewModal" hidden>
+  <div class="modal-card preview-card" role="dialog" aria-modal="true" aria-labelledby="previewTitle">
+    <div class="modal-head">
+      <h3 id="previewTitle">预览</h3>
+      <div class="inline">
+        <button type="button" class="btn small" id="previewCopyBtn">复制内容</button>
+        <button type="button" class="btn small ghost" data-close="previewModal">关闭</button>
+      </div>
+    </div>
+    <pre id="previewText" class="preview-text" tabindex="0"></pre>
+  </div>
+</div>
+
+<!-- 频道分组弹窗 -->
+<div class="modal" id="assignModal" hidden>
+  <div class="modal-card small-card" role="dialog" aria-modal="true" aria-labelledby="assignTitle">
+    <div class="modal-head">
+      <h3 id="assignTitle">频道分组</h3>
+      <button type="button" class="btn small ghost" data-close="assignModal">关闭</button>
+    </div>
+    <div id="assignChannelMeta" class="muted small"></div>
+    <div id="assignGroups" class="assign-groups"></div>
+    <p class="hint" id="assignHint"></p>
+    <div class="actions wrap">
+      <button type="button" class="btn primary" id="assignApplyBtn">应用分组</button>
+      <button type="button" class="btn" id="assignAutoBtn">恢复自动</button>
+      <button type="button" class="btn danger" id="assignHideBtn">隐藏频道</button>
+      <button type="button" class="btn ghost" id="assignCancelBtn">取消</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

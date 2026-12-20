@@ -11,28 +11,28 @@ fi
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 SOURCE_DIR=${SOURCE_DIR:-$(cd "$SCRIPT_DIR/../.." && pwd)}
 APP_DIR=${APP_DIR:-/opt/heiptv}
-WEB_PORT=${WEB_PORT:-2000}
-ADMIN_PORT=${ADMIN_PORT:-8091}
 RUN_USER=${RUN_USER:-heiptv}
 RUN_GROUP=${RUN_GROUP:-$RUN_USER}
 VENV_DIR=${VENV_DIR:-$APP_DIR/venv}
 PYTHON="$VENV_DIR/bin/python"
 ENV_FILE="$APP_DIR/config/.env"
 
-log "HEIPTV 原生部署"
+log "HEIPTV 原生部署（单一 Python 服务：Web + API + 定时任务）"
 log "源码: $SOURCE_DIR"
 log "安装目录: $APP_DIR"
-log "Web 端口: $WEB_PORT，管理端口: 127.0.0.1:$ADMIN_PORT"
 
-for file in iptv.py admin.py getlogo.py rtspproxy.py extract_auth.py .env.example; do
+CORE_FILES=(iptv.py getlogo.py server.py grouping.py subscriptions.py heiptv_env.py extract_auth.py rtspproxy.py)
+for file in "${CORE_FILES[@]}" .env.example; do
   [ -f "$SOURCE_DIR/$file" ] || fail "缺少 $SOURCE_DIR/$file"
 done
+[ -f "$SOURCE_DIR/web/index.html" ] || fail "缺少 $SOURCE_DIR/web/index.html"
+[ -f "$SCRIPT_DIR/heiptv-server.service.in" ] || fail "缺少 systemd unit 模板"
 
-log "安装系统依赖"
+log "安装系统依赖（不再需要 lighttpd / supervisor）"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends \
-  python3 python3-venv lighttpd curl tzdata util-linux iproute2 ca-certificates
+  python3 python3-venv python3-pip curl tzdata util-linux iproute2 ca-certificates
 
 log "创建服务用户和目录"
 if ! getent group "$RUN_GROUP" >/dev/null; then
@@ -51,11 +51,8 @@ install -d -m 0755 \
   "$APP_DIR/logs" \
   "$APP_DIR/deploy" \
   "$APP_DIR/deploy/native"
-# install -d 对已存在目录不一定改权限，显式修正，保证 heiptv 用户可穿过目录。
 chmod 0755 "$APP_DIR" "$APP_DIR/deploy" "$APP_DIR/deploy/native" "$APP_DIR/logs"
 chmod 0755 "$APP_DIR/config" "$APP_DIR/output" "$APP_DIR/output/lighttpd" "$APP_DIR/output/lighttpd/root"
-install -d -m 0755 /var/cache/lighttpd/uploads
-chown www-data:www-data /var/cache/lighttpd/uploads
 
 log "创建 Python 虚拟环境"
 # 必须用系统 Python 创建 venv；root 的 PATH 里若有 pyenv 等解释器，
@@ -68,18 +65,19 @@ if [ ! -x "$PYTHON" ] || ! runuser -u "$RUN_USER" -- "$PYTHON" -V >/dev/null 2>&
 fi
 "$VENV_DIR/bin/pip" install --upgrade pip
 "$VENV_DIR/bin/pip" install requests python-dotenv
-# venv 是 root 创建的，确保服务用户至少能读/执行。
 chmod -R a+rX "$VENV_DIR"
-# a+rX 不会给本来就无执行位的普通文件补 x，显式修 bin 下的可执行文件。
 find "$VENV_DIR/bin" -maxdepth 1 -type f -exec chmod 0755 {} +
 if ! runuser -u "$RUN_USER" -- "$PYTHON" -V >/dev/null 2>&1; then
   fail "venv Python 对 $RUN_USER 不可执行: $PYTHON（检查解释器是否位于 /root 或 noexec 挂载）"
 fi
 
-log "复制脚本"
-for file in iptv.py admin.py getlogo.py rtspproxy.py extract_auth.py; do
+log "复制脚本与新前端"
+for file in "${CORE_FILES[@]}"; do
   install -m 0755 "$SOURCE_DIR/$file" "$APP_DIR/config/$file"
 done
+rm -rf "$APP_DIR/config/www"
+install -d -m 0755 "$APP_DIR/config/www"
+cp -a "$SOURCE_DIR/web/." "$APP_DIR/config/www/"
 
 log "准备 .env"
 if [ -f "$ENV_FILE" ]; then
@@ -95,57 +93,52 @@ sed -i \
   "$ENV_FILE"
 grep -q '^WEB_PATH=' "$ENV_FILE" || echo "WEB_PATH=${APP_DIR}/output/lighttpd/root/" >> "$ENV_FILE"
 grep -q '^LOGO_PATH=' "$ENV_FILE" || echo "LOGO_PATH=${APP_DIR}/output/lighttpd/root/logo/" >> "$ENV_FILE"
+if ! grep -q '^WEB_PORT=' "$ENV_FILE"; then
+  echo "WEB_PORT=18123" >> "$ENV_FILE"
+fi
+
+WEB_PORT=$(grep -E '^WEB_PORT=' "$ENV_FILE" | tail -n1 | cut -d= -f2- | tr -d '[:space:]"'"'"'')
+WEB_PORT=${WEB_PORT:-18123}
+if ! [[ "$WEB_PORT" =~ ^[0-9]+$ ]] || [ "$WEB_PORT" -lt 1 ] || [ "$WEB_PORT" -gt 65535 ]; then
+  fail ".env 里的 WEB_PORT 无效：$WEB_PORT"
+fi
 chown "$RUN_USER:$RUN_GROUP" "$ENV_FILE"
 chmod 600 "$ENV_FILE"
 
-log "生成 lighttpd 配置和 systemd unit"
+log "生成 systemd 配置（单一 heiptv-server 服务）"
 render() {
   local src=$1
   local dest=$2
   sed \
     -e "s#__APP_DIR__#${APP_DIR}#g" \
     -e "s#__WEB_PORT__#${WEB_PORT}#g" \
-    -e "s#__ADMIN_PORT__#${ADMIN_PORT}#g" \
     -e "s#__RUN_USER__#${RUN_USER}#g" \
     -e "s#__RUN_GROUP__#${RUN_GROUP}#g" \
     -e "s#__PYTHON__#${PYTHON}#g" \
     "$src" > "$dest"
 }
 
-render "$SCRIPT_DIR/lighttpd.conf.in" "$APP_DIR/deploy/native/lighttpd.conf"
-for unit in \
-  heiptv-admin.service \
-  heiptv-lighttpd.service \
-  heiptv-iptv.service \
-  heiptv-iptv.timer \
-  heiptv-logo.service \
-  heiptv-logo.timer \
-  heiptv-rtspproxy.service; do
-  render "$SCRIPT_DIR/$unit.in" "/etc/systemd/system/$unit"
+render "$SCRIPT_DIR/heiptv-server.service.in" "/etc/systemd/system/heiptv-server.service"
+render "$SCRIPT_DIR/heiptv-rtspproxy.service.in" "/etc/systemd/system/heiptv-rtspproxy.service"
+
+# 清理旧版（lighttpd + admin + systemd timer）服务，避免重复监听或重复调度
+systemctl disable --now heiptv-admin.service heiptv-lighttpd.service \
+  heiptv-iptv.timer heiptv-logo.timer >/dev/null 2>&1 || true
+for old_unit in heiptv-admin.service heiptv-lighttpd.service heiptv-iptv.service \
+  heiptv-iptv.timer heiptv-logo.service heiptv-logo.timer; do
+  rm -f "/etc/systemd/system/$old_unit"
 done
+rm -f "$APP_DIR/deploy/native/lighttpd.conf"
 
 chown -R "$RUN_USER:$RUN_GROUP" "$APP_DIR/config" "$APP_DIR/logs" "$APP_DIR/output"
 find "$APP_DIR/output" -type d -exec chmod 0755 {} +
 find "$APP_DIR/output" -type f -exec chmod 0644 {} +
 chmod 0755 "$APP_DIR" "$APP_DIR/config" "$APP_DIR/output"
 chmod 0755 "$APP_DIR/config"/*.py
-chmod 0644 "$APP_DIR/deploy/native/lighttpd.conf"
 chmod 0600 "$ENV_FILE"
-# lighttpd 以 www-data 运行，日志目录允许它创建 error log。
-chgrp www-data "$APP_DIR/logs"
-chmod 0775 "$APP_DIR/logs"
-touch "$APP_DIR/logs/lighttpd.error.log"
-chown www-data:www-data "$APP_DIR/logs/lighttpd.error.log"
-chmod 0640 "$APP_DIR/logs/lighttpd.error.log"
 
-log "检查 lighttpd 配置"
-if ! /usr/sbin/lighttpd -tt -f "$APP_DIR/deploy/native/lighttpd.conf"; then
-  fail "lighttpd 配置检查失败，请查看上面的错误"
-fi
-
-log "检查端口"
+log "检查端口 $WEB_PORT"
 if command -v ss >/dev/null 2>&1; then
-  # 重新运行安装脚本时，本项目的旧服务可能仍在监听；只有被其他进程占用才报错。
   port_in_use() {
     ss -ltn "sport = :$1" 2>/dev/null | tail -n +2 | grep -q .
   }
@@ -156,33 +149,29 @@ if command -v ss >/dev/null 2>&1; then
     main=$(systemctl show -p MainPID --value "$unit" 2>/dev/null || true)
     [ -n "$owner" ] && [ "$owner" = "$main" ]
   }
-  if port_in_use "$WEB_PORT" && ! port_owner_is_unit "$WEB_PORT" heiptv-lighttpd.service; then
-    fail "端口 $WEB_PORT 已被占用，请先停止 Docker 或旧 Web 服务"
-  fi
-  if port_in_use "$ADMIN_PORT" && ! port_owner_is_unit "$ADMIN_PORT" heiptv-admin.service; then
-    fail "端口 $ADMIN_PORT 已被占用，请先停止旧的管理服务"
+  if port_in_use "$WEB_PORT" && ! port_owner_is_unit "$WEB_PORT" heiptv-server.service; then
+    fail "端口 $WEB_PORT 已被占用，请先停止 Docker 或占用该端口的服务"
   fi
 fi
 
-log "启用服务"
+log "启用并启动服务"
 systemctl daemon-reload
-systemctl enable heiptv-admin.service heiptv-lighttpd.service
-systemctl restart heiptv-admin.service heiptv-lighttpd.service
-systemctl enable --now heiptv-iptv.timer heiptv-logo.timer
+systemctl enable heiptv-server.service
+systemctl restart heiptv-server.service
+sleep 1
+systemctl --no-pager --lines=0 status heiptv-server.service || true
 
 if ! grep -qE '^ADMIN_TOKEN=.+$' "$ENV_FILE"; then
-  log "提示：$ENV_FILE 里的 ADMIN_TOKEN 为空，刷新和日志接口会被拒绝"
-fi
-
-if [ "${RUN_FIRST:-0}" = "1" ]; then
-  log "执行第一次频道抓取"
-  systemctl start heiptv-iptv.service
+  log "提示：$ENV_FILE 里的 ADMIN_TOKEN 为空，刷新、日志和自定义分组保存会被拒绝"
 fi
 
 log "安装完成"
 printf 'Web:        http://<服务器IP>:%s/\n' "$WEB_PORT"
-printf '管理接口:   http://<服务器IP>:%s/api/status（由 lighttpd 反代）\n' "$WEB_PORT"
+printf '观看:       http://<服务器IP>:%s/#watch\n' "$WEB_PORT"
+printf '订阅:       http://<服务器IP>:%s/#subscriptions\n' "$WEB_PORT"
+printf '设置:       http://<服务器IP>:%s/#settings\n' "$WEB_PORT"
 printf '配置:       %s\n' "$ENV_FILE"
-printf '日志:       %s\n' "$APP_DIR/logs"
-printf '定时任务:   systemctl list-timers "heiptv-*"\n'
-printf '如需 RTSP 代理: systemctl enable --now heiptv-rtspproxy.service\n'
+printf '日志:       %s（systemctl / journalctl -u heiptv-server -f）\n' "$APP_DIR/logs"
+printf '定时任务:   已由 heiptv-server 进程内调度（频道 01:00 / 13:00，Logo 01:01 / 13:01）\n'
+printf '首次启动如无频道快照会自动抓取一次；也可在设置页点“立即刷新”。\n'
+printf '可选 RTSP 代理（554 端口）: systemctl enable --now heiptv-rtspproxy.service\n'

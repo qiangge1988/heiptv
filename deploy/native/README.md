@@ -1,13 +1,13 @@
-# HEIPTV 原生部署（不使用 Docker）
+# HEIPTV 原生部署（systemd，不使用 Docker）
 
-这套方案用 **Python venv + lighttpd + systemd** 运行 HEIPTV，不再依赖 Docker、docker-compose 和 supervisord。Docker 文件仍保留，方便回滚或临时并行验证。
+使用 **Python venv + systemd 单一服务** 运行 HEIPTV：`server.py` 一个进程同时提供 Web 页面、JSON API 与进程内定时任务（每天 01:00 / 13:00 抓取频道与节目单，01:01 / 13:01 下载 Logo）。不再需要 lighttpd、supervisord、`admin.py`、`starttask.py` 和 systemd timer。
 
 ## 适用环境
 
 - Debian 11/12 或 Ubuntu 22.04/24.04
-- root/sudo 权限
+- root / sudo 权限
 - systemd
-- 局域网内可访问 `BOFANG_SERVER` 的 rtp2httpd
+- 能访问河北联通 IPTV EPG 服务器，局域网内可访问 `BOFANG_SERVER`（rtp2httpd）
 
 ## 目录
 
@@ -15,14 +15,11 @@
 
 ```text
 /opt/heiptv/
-├── venv/                 # requests / python-dotenv
-├── config/               # 脚本和 .env
-├── output/lighttpd/root/ # Web 根目录
-├── logs/
-└── deploy/native/
-    ├── install.sh
-    ├── lighttpd.conf
-    └── *.service / *.timer
+├── venv/                    # requests / python-dotenv
+├── config/                  # 脚本 + .env + layout.json + www/（新前端）
+├── output/lighttpd/root/    # Web 根目录与产物（目录名保留兼容旧配置）
+├── logs/                    # 服务、抓取、手动刷新日志
+└── deploy/native/           # install.sh 与 unit 模板
 ```
 
 ## 全新安装
@@ -31,6 +28,15 @@
 cd /opt/heiptv
 sudo bash deploy/native/install.sh
 ```
+
+安装脚本会：
+
+1. 安装 `python3 python3-venv python3-pip curl tzdata util-linux iproute2 ca-certificates`；
+2. 创建 `heiptv` 服务用户与目录；
+3. 创建 venv 并安装 `requests`、`python-dotenv`；
+4. 复制核心脚本（`iptv.py`、`getlogo.py`、`server.py`、`grouping.py`、`subscriptions.py`、`heiptv_env.py`、`extract_auth.py`、`rtspproxy.py`）到 `/opt/heiptv/config/`，复制 `web/` 到 `/opt/heiptv/config/www/`；
+5. 准备 `/opt/heiptv/config/.env`（已有则先备份；自动把 `/app/output/...` 改为 `/opt/heiptv/output/...`）；
+6. 生成并启用 `heiptv-server.service`（可选 `heiptv-rtspproxy.service`），停用并移除旧的 `heiptv-admin` / `heiptv-lighttpd` / `heiptv-iptv.timer` / `heiptv-logo.timer`。
 
 安装后编辑配置：
 
@@ -41,154 +47,69 @@ sudoedit /opt/heiptv/config/.env
 至少确认：
 
 ```env
-WEB_PATH=/opt/heiptv/output/lighttpd/root/
-LOGO_PATH=/opt/heiptv/output/lighttpd/root/logo/
+LAN_SERVER=服务器IP
+BOFANG_SERVER=rtp2httpd服务器IP
+WEB_PORT=18123
 ADMIN_TOKEN=换成你的管理令牌
 ```
 
-首次抓取：
+以及抓包得到的鉴权参数。修改后重启：
 
 ```bash
-sudo systemctl start heiptv-iptv.service
-sudo systemctl start heiptv-logo.service
-```
-
-也可以让安装脚本执行第一次抓取：
-
-```bash
-sudo RUN_FIRST=1 bash deploy/native/install.sh
+sudo systemctl restart heiptv-server
 ```
 
 访问：
 
 ```text
-http://服务器IP:2000/
+http://服务器IP:18123/                     # 新版观看页
+http://服务器IP:18123/#subscriptions       # 订阅
+http://服务器IP:18123/#settings            # 设置 / 自定义分组
+http://服务器IP:18123/sources.html         # 旧页面（保留）
 ```
 
-## 从当前 Docker 迁移
+首次启动且没有频道快照会自动抓取一次；也可在设置页点“立即刷新”（需填写管理令牌）。
 
-迁移会在同一个项目目录 `/opt/heiptv` 上操作，先停 Docker，避免端口和输出目录冲突。
+## 从旧版（lighttpd + admin + timers）迁移
 
-### 1. 备份
+直接重新运行安装脚本即可：
 
 ```bash
 cd /opt/heiptv
-tar czf /root/heiptv-backup-$(date +%Y%m%d%H%M%S).tar.gz config output
+git pull
+sudo bash deploy/native/install.sh
 ```
 
-`config/.env` 也包含在备份里。
+脚本会保留并备份原有 `config/.env`、`config/layout.json` 与 `output/` 产物，把旧单元文件从 `/etc/systemd/system/` 移除，改为单一 `heiptv-server.service`。如果旧 `.env` 的 `WEB_PORT` 仍是 2000，安装脚本会按该端口提供服务，访问地址相应变为 `:2000`；想统一到 18123 可自行修改 `.env` 的 `WEB_PORT=18123` 后重启。
 
-### 2. 停止 Docker
+回滚到旧版本：`git checkout` 回旧提交后重新运行旧版安装脚本，并把 `.env.bak.*` 备份恢复（旧版需要 lighttpd / admin / timer）。旧版部署文件仍在 `main` 分支历史中。
+
+## 从 Docker 迁移
+
+两者共用 `config/` 和 `output/` 目录结构，同一时间只运行一种：
 
 ```bash
 cd /opt/heiptv
 docker compose down
-```
-
-确认 2000/554 端口已经释放：
-
-```bash
-ss -ltnp | grep -E ':(2000|554)\b' || true
-```
-
-### 3. 安装原生服务
-
-```bash
-cd /opt/heiptv
 sudo bash deploy/native/install.sh
 ```
 
-安装脚本会：
-
-- 安装 `python3-venv`、`lighttpd`、`curl` 等依赖
-- 创建 `heiptv` 系统用户
-- 创建 venv 并安装 `requests`、`python-dotenv`
-- 把脚本复制到 `/opt/heiptv/config/`
-- 备份现有 `.env`，并把 `/app/output/...` 路径改成 `/opt/heiptv/output/...`
-- 生成 `deploy/native/lighttpd.conf`
-- 安装并启用 `heiptv-admin`、`heiptv-lighttpd` 和两个定时器
-
-安装完成后检查：
-
-```bash
-systemctl status heiptv-admin heiptv-lighttpd --no-pager
-systemctl list-timers 'heiptv-*' --no-pager
-curl -s http://127.0.0.1:2000/api/status | head
-```
-
-### 4. 手动跑一次任务
-
-```bash
-sudo systemctl start heiptv-iptv.service
-sudo systemctl start heiptv-logo.service
-```
-
-看日志：
-
-```bash
-journalctl -u heiptv-iptv.service -n 100 --no-pager
-ls -la /opt/heiptv/output/lighttpd/root
-```
-
-### 5. 验证
-
-- 打开 `http://服务器IP:2000/`
-- 检查首页、频道列表、播放列表、Logo、M3U 预览
-- 检查管理设置里的“立即刷新”和日志
-- 检查 Ku9/rtp2httpd 使用的 M3U
-
-迁移后 Docker 容器保持停止即可。确认稳定后再决定是否删除 Docker 文件。
-
-## 两种部署方式的关系
-
-项目同时保留 Docker 和原生两套部署文件，**任选其一运行即可**：
-
-- Docker 方式：`docker compose up -d`
-- 原生方式：`sudo bash deploy/native/install.sh`
-
-同一时间只运行一种方式，不需要同时监听两套端口，也不需要复制两份目录：
-
-- 切换到原生前：先 `docker compose down`
-- 切换回 Docker 前：先停掉原生服务
-  ```bash
-  sudo systemctl disable --now heiptv-admin heiptv-lighttpd heiptv-iptv.timer heiptv-logo.timer
-  ```
-- rtp2httpd 的 `external-m3u` 继续指向当前运行方式生成的 Web 地址
-
-两种方式共享同一份 `config/` 和 `output/` 作为迁移基础，但不要同时启动，否则会重复抓频道/EPG 并争用端口。
-
-## 回滚到 Docker
-
-原生安装会备份 `.env`：
-
-```bash
-ls -l /opt/heiptv/config/.env.bak.*
-sudo systemctl disable --now heiptv-admin heiptv-lighttpd heiptv-iptv.timer heiptv-logo.timer
-# 把备份的 .env 恢复成 Docker 使用的 /app/output 路径
-sudo cp /opt/heiptv/config/.env.bak.时间戳 /opt/heiptv/config/.env
-
-cd /opt/heiptv
-docker compose up -d
-```
-
-Docker 容器启动后会继续使用 `config/` 和 `output/` 挂载目录。
+切换到原生前备份 `.env` 的路径会被安装脚本自动改写为 `/opt/heiptv/...`；切回 Docker 时从 `.env.bak.*` 恢复（或把路径改回 `/app/output/...`）后 `docker compose up -d`，注意 Docker 端口映射需与 `WEB_PORT` 一致（默认 18123）。
 
 ## 服务管理
 
 ```bash
-sudo systemctl status heiptv-admin heiptv-lighttpd
-sudo systemctl restart heiptv-admin heiptv-lighttpd
-sudo systemctl start heiptv-iptv.service
-sudo journalctl -u heiptv-admin -f
+sudo systemctl status heiptv-server
+sudo systemctl restart heiptv-server
+sudo journalctl -u heiptv-server -f
+tail -f /opt/heiptv/logs/iptv.log
 ```
 
-可选 RTSP 代理：
+可选 RTSP 代理（监听 554，默认不启用；如你确实需要）：
 
 ```bash
 sudo systemctl enable --now heiptv-rtspproxy.service
 ```
-
-554 是特权端口，unit 已配置 `CAP_NET_BIND_SERVICE`，不需要用 root 身份运行脚本。
 
 ## 更新
 
@@ -196,107 +117,46 @@ sudo systemctl enable --now heiptv-rtspproxy.service
 cd /opt/heiptv
 git pull
 sudo bash deploy/native/install.sh
-sudo systemctl restart heiptv-admin heiptv-lighttpd
 ```
 
-`install.sh` 会保留 `.env` 并重新生成 unit 和 lighttpd 配置。
+安装脚本会保留 `.env` / `layout.json` / 输出目录并重新生成启动单元。
 
 ## 常见问题
 
-### heiptv-admin 报 203/EXEC
-
-```
-Failed at step EXEC spawning /opt/heiptv/venv/bin/python: Permission denied
-```
-
-常见原因有两个：
-
-1. venv 是用 root PATH 里的 pyenv 等解释器创建的，`venv/bin/python` 软链到 `/root/.pyenv/...`，`heiptv` 用户无法穿过 `/root`。
-2. `/opt/heiptv` 或 venv 目录不可穿过/执行，或 `/opt` 挂载了 `noexec`。
-
-如果是原因 1，用系统 Python 重建 venv：
+### `heiptv-server` 启动失败 / 端口被占用
 
 ```bash
-rm -rf /opt/heiptv/venv
-/usr/bin/python3 -m venv /opt/heiptv/venv
-/opt/heiptv/venv/bin/pip install requests python-dotenv
-chmod -R a+rX /opt/heiptv/venv
-runuser -u heiptv -- /opt/heiptv/venv/bin/python -V
-systemctl restart heiptv-admin
+sudo journalctl -u heiptv-server -n 100 --no-pager
+sudo ss -ltnp | grep -E ':18123\b' || true
 ```
 
-如果是目录权限问题，修复：
+如果 Docker 容器仍占用端口，先 `docker compose down`；也可以修改 `.env` 的 `WEB_PORT` 后重启服务。
 
-```bash
-chmod 0755 /opt/heiptv /opt/heiptv/config /opt/heiptv/output
-chmod -R a+rX /opt/heiptv/venv
-# a+rX 不会给无执行位的普通文件补 x，显式修 venv/bin
-find /opt/heiptv/venv/bin -maxdepth 1 -type f -exec chmod 0755 {} +
-chgrp www-data /opt/heiptv/logs
-chmod 0775 /opt/heiptv/logs
-systemctl restart heiptv-admin
-journalctl -u heiptv-admin -n 50 --no-pager
-```
+### venv Python 无法被 heiptv 用户执行
 
-确认服务用户能执行 Python（不会弹 sudo 就说明系统没装 sudo，直接用 runuser）：
+安装脚本固定用 `/usr/bin/python3`（系统解释器）创建 venv；如 `/opt` 挂载了 `noexec`，把 venv 改放到可执行目录（如 `/usr/local/lib/heiptv-venv`）并同步修改 unit 的 `VENV_DIR`/`ExecStart`。确认可执行：
 
 ```bash
 runuser -u heiptv -- /opt/heiptv/venv/bin/python -V
 ```
 
-如果还报 Permission denied，检查 `/opt` 是否挂载了 `noexec`：
+### 刷新 / 保存分组返回 403
 
-```bash
-findmnt -T /opt/heiptv -o TARGET,SOURCE,FSTYPE,OPTIONS
-namei -l /opt/heiptv/venv/bin/python
-```
+`.env` 里的 `ADMIN_TOKEN` 为空或与页面填写的令牌不一致。设置后重启 `heiptv-server`，在设置页重新填写令牌。
 
-如果是 `noexec`，把 venv 放到可执行目录，例如 `/usr/local/lib/heiptv-venv`，再改 systemd unit 的 `ExecStart` 路径。
+### 页面 `/api/` 请求失败
 
-### heiptv-lighttpd 报 255
+打开设置页查看任务状态与日志；确认 `/opt/heiptv/logs/server.log` 与 `iptv.log`。原生部署不再有 `heiptv-admin` / `heiptv-lighttpd` 服务。
 
-先看两个地方：
+### 日志文件
 
-```bash
-sudo journalctl -u heiptv-lighttpd -n 80 --no-pager
-sudo cat /opt/heiptv/logs/lighttpd.error.log
-```
+- 服务与 HTTP：`/opt/heiptv/logs/server.log`
+- 频道/节目单抓取：`/opt/heiptv/logs/iptv.log`
+- Logo 下载：`/opt/heiptv/logs/getlogo.log`
+- 手动刷新：`/opt/heiptv/logs/refresh.log`
 
-同时检查端口和路径权限：
+设置页“读取日志”需要填写管理令牌。
 
-```bash
-sudo ss -ltnp | grep -E ':(2000|8091)\b' || true
-namei -l /opt/heiptv/output/lighttpd/root
-chmod 0755 /opt/heiptv /opt/heiptv/output /opt/heiptv/output/lighttpd /opt/heiptv/output/lighttpd/root
-chmod -R a+rX /opt/heiptv/output
-chgrp www-data /opt/heiptv/logs
-chmod 0775 /opt/heiptv/logs
-touch /opt/heiptv/logs/lighttpd.error.log
-chown www-data:www-data /opt/heiptv/logs/lighttpd.error.log
-chmod 0640 /opt/heiptv/logs/lighttpd.error.log
-systemctl restart heiptv-lighttpd
-```
+### 飞牛 FPK 说明
 
-如果 2000 还被 Docker 或旧 lighttpd 占用，先停掉占用进程：
-
-```bash
-cd /opt/heiptv
-docker compose down
-```
-
-### 首页 200 但 /api 为空
-
-`admin` 没起来时 `/api/` 会反代失败或返回 502：
-
-```bash
-systemctl status heiptv-admin --no-pager
-curl -s http://127.0.0.1:8091/api/status | head
-```
-
-## 注意
-
-- Debian 12 的 `lighttpd` 单包已包含 `mod_proxy`、`mod_setenv`、`mod_auth`，不需要额外模块包。
-- 不要给 `heiptv-admin` 加 `PrivateTmp=true`，否则它和定时任务使用的 `/tmp/heiptv-*.lock` 文件锁会隔离。
-- `ADMIN_TOKEN` 为空时，状态和配置接口可读，刷新和日志接口会被拒绝。
-- 输出文件由 `heiptv` 用户生成，lighttpd 以 `www-data` 读取；安装脚本会把目录设为 755、文件设为 644。
-- 原生环境如果重新运行 `extract_auth.py`，它默认仍会生成 `/app/...` 路径；记得把 `WEB_PATH`、`LOGO_PATH` 改回 `/opt/heiptv/output/lighttpd/root/`，或者直接使用安装脚本改写后的 `.env`。
+原生部署与飞牛 FPK 不共用 service；FPK 由 `fpk/cmd/main` 管理，路径使用 fnOS 注入的 `TRIM_PKGETC` / `TRIM_PKGVAR` / `TRIM_APPDEST`，详见仓库 README 与 `fpk/`。

@@ -1,14 +1,18 @@
 services:
   heiptv:
     build: .
-    image: heiptv:v2
+    image: heiptv:v3
     container_name: heiptv
     restart: always
+    # 与 config/.env 里的 WEB_PORT 保持一致（默认 18123，参考 jsydiptv）
     ports:
-      - "554:554"
-      - "2000:8080"
+      - "18123:18123"
     volumes:
       - ./config:/app/config
       - ./output:/app/output
+      - ./logs:/app/logs
     environment:
       - TZ=Asia/Shanghai
+      - PYTHONUNBUFFERED=1
+      - HEIPTV_UI_DIR=/app/www
+      - HEIPTV_LOG_DIR=/app/logs

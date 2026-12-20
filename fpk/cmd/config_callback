@@ -1,0 +1,70 @@
+#!/bin/bash
+# 配置变更后执行：把飞牛表单提交的值写成 config.json
+set -u
+
+CONF="${TRIM_PKGETC}/config.json"
+mkdir -p "${TRIM_PKGETC}" 2>/dev/null
+LOG="${TRIM_PKGVAR:-/tmp}/install.log"
+log(){ echo "$(date '+%Y-%m-%d %H:%M:%S') [config] $*" >> "$LOG"; }
+
+PY="$(command -v python3 2>/dev/null)"
+if [ -z "$PY" ]; then
+    echo "系统未找到 python3，无法写入配置。请先安装 Python3。" > "${TRIM_TEMP_LOGFILE:-/dev/stderr}"
+    exit 1
+fi
+
+"$PY" - "$CONF" <<'PYEOF'
+import json, os, re, sys
+
+conf = sys.argv[1]
+
+def env(key, default=""):
+    return (os.environ.get(key) or "").strip() or default
+
+def to_bool(key, default):
+    value = env(key, "")
+    if value == "":
+        return default
+    return value.lower() in ("1", "true", "yes", "on", "checked")
+
+current = {}
+try:
+    with open(conf, encoding="utf-8") as f:
+        current = json.load(f)
+except Exception:
+    pass
+
+port_raw = env("wizard_port", "")
+if port_raw:
+    if not re.match(r"^\d+$", port_raw):
+        sys.stderr.write("端口只能填写数字\n")
+        raise SystemExit(1)
+    port = int(port_raw)
+    if not (1024 <= port <= 65535):
+        sys.stderr.write("端口必须在 1024-65535 之间\n")
+        raise SystemExit(1)
+else:
+    try:
+        port = int(current.get("port", 18123))
+    except Exception:
+        port = 18123
+
+cfg = {
+    "port": port,
+    "schedule_enabled": to_bool("wizard_schedule_enabled", bool(current.get("schedule_enabled", True))),
+}
+
+os.makedirs(os.path.dirname(conf), exist_ok=True)
+tmp = conf + ".tmp"
+with open(tmp, "w", encoding="utf-8") as f:
+    json.dump(cfg, f, ensure_ascii=False, indent=2)
+os.replace(tmp, conf)
+print("配置已写入: " + json.dumps(cfg, ensure_ascii=False))
+PYEOF
+
+rc=$?
+if [ "$rc" -ne 0 ]; then
+    echo "配置校验失败，请检查端口与调度开关。" > "${TRIM_TEMP_LOGFILE:-/dev/stderr}"
+    exit 1
+fi
+exit 0

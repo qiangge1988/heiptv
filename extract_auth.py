@@ -80,7 +80,7 @@ def generate_env(params):
         "# 直播/回看端口",
         "LIVE_PORT=5140",
         "REPLAY_PORT=554",
-        "WEB_PORT=2000",
+        "WEB_PORT=18123",
         "",
         "# 内网/外网服务器",
         "LAN_SERVER=192.168.1.100",

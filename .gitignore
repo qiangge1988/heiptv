@@ -1,4 +1,6 @@
 .env
+config/
+dist/
 *.log
 __pycache__/
 *.pyc

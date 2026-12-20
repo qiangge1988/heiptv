@@ -1,0 +1,169 @@
+#!/bin/bash
+# HEIPTV · 飞牛 fnOS 应用生命周期：start / stop / status
+# fnOS 退出码约定：0=成功(运行中) 1=失败 3=未运行
+
+LOG="${TRIM_PKGVAR}/service.log"
+PIDF="${TRIM_PKGVAR}/app.pid"
+CONF="${TRIM_PKGETC}/config.json"
+SRV="${TRIM_APPDEST}/server/server.py"
+
+PY="${TRIM_APPDEST}/../runtime/bin/python3"
+if [ ! -x "$PY" ]; then
+    PY="$(command -v python3 2>/dev/null)"
+fi
+if [ -z "$PY" ] || [ ! -x "$PY" ]; then
+    echo "未找到 python3，无法启动服务。" > "${TRIM_TEMP_LOGFILE:-/dev/stderr}"
+    exit 1
+fi
+
+log(){ echo "$(date '+%Y-%m-%d %H:%M:%S') [main] $*" >> "$LOG"; }
+
+# 按实际参数识别服务进程，避免依赖可能过期或被复用的 PID 文件。
+is_own_pid(){
+    case "$1" in ''|*[!0-9]*) return 1 ;; esac
+    [ -r "/proc/$1/cmdline" ] || return 1
+    tr '\000' '\n' < "/proc/$1/cmdline" 2>/dev/null | sed -n '2p' | grep -Fxq -- "$SRV"
+}
+
+own_pids(){
+    for d in /proc/[0-9]*; do
+        p="${d#/proc/}"
+        is_own_pid "$p" && echo "$p"
+    done
+}
+
+running(){
+    [ -f "$PIDF" ] || return 1
+    p="$(head -n1 "$PIDF" 2>/dev/null)"
+    is_own_pid "$p" || return 1
+    echo "$p"
+}
+
+# 从 config.json 读取端口与调度开关（失败回落 18123 / 开启）
+read_conf(){
+    "$PY" - "$CONF" <<'PYEOF' 2>/dev/null
+import json, sys
+try:
+    cfg = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    cfg = {}
+try:
+    port = int(cfg.get("port", 18123))
+except Exception:
+    port = 18123
+print(port, "1" if cfg.get("schedule_enabled", True) else "0")
+PYEOF
+}
+
+port_listening(){
+    ss -lnt 2>/dev/null | awk '{print $4}' | grep -qE "[:.]$1\$"
+}
+
+# 杀掉本应用所有实例，返回后保证端口不再被本应用占用
+kill_own(){
+    local pids; pids="$(own_pids | sort -u | tr '\n' ' ')"
+    local p; p="$(running)"
+    [ -n "$p" ] && pids="$pids $p"
+    pids="$(echo $pids | tr ' ' '\n' | sort -u | grep -E '^[0-9]+$' | tr '\n' ' ')"
+    [ -n "$(echo $pids | tr -d ' ')" ] || { rm -f "$PIDF"; return 1; }
+
+    log "终止进程: $pids"
+    local pid
+    for pid in $pids; do is_own_pid "$pid" && kill -TERM "$pid" 2>/dev/null; done
+    local i=0 alive
+    while [ "$i" -lt 10 ]; do
+        alive=""
+        for pid in $pids; do is_own_pid "$pid" && alive="$alive $pid"; done
+        [ -z "$alive" ] && break
+        sleep 1; i=$((i+1))
+    done
+    for pid in $pids; do is_own_pid "$pid" && kill -KILL "$pid" 2>/dev/null; done
+    sleep 1
+    rm -f "$PIDF"
+    return 0
+}
+
+start_app(){
+    local CONF_LINE PORT SCHED
+    CONF_LINE="$(read_conf)"
+    PORT="$(echo "$CONF_LINE" | awk '{print $1}')"
+    SCHED="$(echo "$CONF_LINE" | awk '{print $2}')"
+    [ -n "$PORT" ] || PORT=18123
+    [ -n "$SCHED" ] || SCHED=1
+
+    if running >/dev/null; then
+        log "已在运行，跳过启动"
+        return 0
+    fi
+    if [ -n "$(own_pids)" ]; then
+        log "检测到本应用已在运行，跳过启动"
+        return 0
+    fi
+    if port_listening "$PORT"; then
+        log "端口 $PORT 已被其他程序占用，拒绝启动"
+        echo "端口 $PORT 已被其他程序占用，请在「应用设置」中更换端口。" > "${TRIM_TEMP_LOGFILE:-/dev/stderr}"
+        return 1
+    fi
+
+    mkdir -p "$TRIM_PKGVAR" "$TRIM_PKGETC" "$TRIM_PKGVAR/logs" \
+        "$TRIM_PKGVAR/output/lighttpd/root/logo" 2>/dev/null
+    if [ ! -f "$TRIM_PKGETC/.env" ] && [ -f "$TRIM_APPDEST/server/.env.example" ]; then
+        cp "$TRIM_APPDEST/server/.env.example" "$TRIM_PKGETC/.env" 2>/dev/null && \
+            chmod 600 "$TRIM_PKGETC/.env" 2>/dev/null
+        log "已生成 .env 模板"
+    fi
+
+    log "启动服务，端口 $PORT，调度 $SCHED"
+    cd "$TRIM_PKGVAR/logs" || exit 1
+    TRIM_APPDEST="$TRIM_APPDEST" TRIM_PKGETC="$TRIM_PKGETC" TRIM_PKGVAR="$TRIM_PKGVAR" \
+    HEIPTV_CONFIG_DIR="$TRIM_PKGETC" HEIPTV_ENV_FILE="$TRIM_PKGETC/.env" \
+    WEB_PATH="$TRIM_PKGVAR/output/lighttpd/root/" \
+    LOGO_PATH="$TRIM_PKGVAR/output/lighttpd/root/logo/" \
+    HEIPTV_LOG_DIR="$TRIM_PKGVAR/logs" HEIPTV_UI_DIR="$TRIM_APPDEST/www" \
+    HEIPTV_IPTV_SCRIPT="$TRIM_APPDEST/server/iptv.py" \
+    HEIPTV_LOGO_SCRIPT="$TRIM_APPDEST/server/getlogo.py" \
+    HEIPTV_SCHEDULE_ENABLED="$SCHED" WEB_PORT="$PORT" \
+    HEIPTV_INITIAL_REFRESH="${HEIPTV_INITIAL_REFRESH:-auto}" \
+    PYTHONPATH="$TRIM_APPDEST/server/vendor${PYTHONPATH:+:$PYTHONPATH}" \
+        nohup "$PY" "$SRV" --port "$PORT" >> "$LOG" 2>&1 &
+    echo $! > "$PIDF"
+
+    local i=0
+    while [ "$i" -lt 20 ]; do
+        sleep 1; i=$((i+1))
+        if ! kill -0 "$(cat "$PIDF" 2>/dev/null)" 2>/dev/null; then
+            log "进程启动后退出，见上方日志"
+            echo "服务启动失败，请查看应用日志。" > "${TRIM_TEMP_LOGFILE:-/dev/stderr}"
+            rm -f "$PIDF"
+            return 1
+        fi
+        [ "$i" -ge 3 ] && return 0
+    done
+    return 0
+}
+
+stop_app(){
+    if [ -z "$(own_pids)" ] && ! running >/dev/null; then
+        log "未在运行"
+        rm -f "$PIDF"
+        return 0
+    fi
+    kill_own
+    local CONF_LINE p
+    CONF_LINE="$(read_conf)"
+    p="$(echo "$CONF_LINE" | awk '{print $1}')"
+    [ -n "$p" ] || p=18123
+    if port_listening "$p"; then
+        log "警告：停止后端口 $p 仍被（非本应用的）程序占用"
+    fi
+    return 0
+}
+
+case "$1" in
+    start)   start_app ;;
+    stop)    stop_app ;;
+    status)
+        if [ -n "$(own_pids)" ] || running >/dev/null; then exit 0; else exit 3; fi
+        ;;
+    *) echo "用法: $0 {start|stop|status}" > "${TRIM_TEMP_LOGFILE:-/dev/stderr}"; exit 1 ;;
+esac
