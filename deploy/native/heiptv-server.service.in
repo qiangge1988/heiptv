@@ -13,7 +13,7 @@ Environment=HEIPTV_CONFIG_DIR=__APP_DIR__/config
 Environment=HEIPTV_ENV_FILE=__APP_DIR__/config/.env
 Environment=HEIPTV_UI_DIR=__APP_DIR__/config/www
 Environment=HEIPTV_LOG_DIR=__APP_DIR__/logs
-Environment=WEB_PATH=__APP_DIR__/output/lighttpd/root/
+Environment=WEB_PATH=__APP_DIR__/output/
 Environment=HEIPTV_IPTV_SCRIPT=__APP_DIR__/config/iptv.py
 Environment=HEIPTV_LOGO_SCRIPT=__APP_DIR__/config/getlogo.py
 ExecStart=__PYTHON__ __APP_DIR__/config/server.py

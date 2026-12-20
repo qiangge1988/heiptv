@@ -25,7 +25,7 @@
       {
         "type": "switch",
         "field": "wizard_schedule_enabled",
-        "label": "启用定时自动更新（每天 01:00 / 13:00 抓取频道与节目单，01:01 / 13:01 下载 Logo）",
+        "label": "启用定时自动更新（默认每天 01:00 / 13:00 抓取，01:01 / 13:01 下载 Logo；时间可在网页“参数设置”里修改）",
         "initValue": "true"
       },
       {

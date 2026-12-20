@@ -11,14 +11,13 @@ from unittest import mock
 # 在导入 server 前设置运行环境（server 在 import 时读取 ADMIN_TOKEN 等）
 _TMP = tempfile.mkdtemp(prefix='heiptv-server-test-')
 _OUTPUT = os.path.join(_TMP, 'output')
-_WEB = os.path.join(_OUTPUT, 'lighttpd', 'root')
+_WEB = _OUTPUT
 _CONFIG = os.path.join(_TMP, 'config')
 KEY = 'unit-key-' + str(os.getpid())
 os.makedirs(_WEB, exist_ok=True)
 os.makedirs(_CONFIG, exist_ok=True)
 os.environ.update({
     'HEIPTV_CONFIG_DIR': _CONFIG,
-    'HEIPTV_DATA_DIR': _OUTPUT,
     'WEB_PATH': _WEB,
     'ADMIN_TOKEN': KEY,
     'LAN_SERVER': '192.168.1.10',
@@ -245,12 +244,15 @@ class ServerApiTest(unittest.TestCase):
         self.assertEqual(code, 400)
         code, data = self.post_json('/api/config', {'config': {'UNKNOWN_KEY': 'x'}}, headers)
         self.assertEqual(code, 400)
+        code, data = self.post_json('/api/config', {'config': {'UPDATE_TIMES': '25:00'}}, headers)
+        self.assertEqual(code, 400)
 
         updates = {
             'LAN_SERVER': '192.168.1.11',
             'BOFANG_SERVER': '192.168.1.21',
             'LIVE_PORT': '5141',
             'FCC_ENABLED': '0',
+            'UPDATE_TIMES': '2:15, 14:30',
             'USER_TOKEN': 'secret-value',
             'ADMIN_TOKEN': '',
         }
@@ -260,6 +262,7 @@ class ServerApiTest(unittest.TestCase):
         self.assertEqual(data['values']['LAN_SERVER'], '192.168.1.11')
         self.assertEqual(data['values']['LIVE_PORT'], '5141')
         self.assertEqual(data['values']['FCC_ENABLED'], '0')
+        self.assertEqual(data['values']['UPDATE_TIMES'], '02:15,14:30')
         self.assertEqual(data['values']['USER_TOKEN'], '')
         self.assertTrue(data['secret_set']['USER_TOKEN'])
         # 敏感值不回显
@@ -267,13 +270,17 @@ class ServerApiTest(unittest.TestCase):
         with open(os.path.join(_CONFIG, '.env'), encoding='utf-8') as f:
             env_text = f.read()
         self.assertIn('LAN_SERVER=192.168.1.11', env_text)
+        self.assertIn('UPDATE_TIMES=02:15,14:30', env_text)
         self.assertIn('USER_TOKEN=secret-value', env_text)
-        # 立即热生效：订阅地址使用新的 LAN_SERVER，FCC 关闭
+        # 立即热生效：订阅地址使用新的 LAN_SERVER，FCC 关闭，调度时间更新
         code, subs = self.get_json('/api/subscriptions')
         self.assertEqual(subs['base'], 'http://192.168.1.11:18123')
         code, chans = self.get_json('/api/channels?scheme=smart')
         ch = next(c for g in chans['groups'] for c in g['channels'] if c['id'] == '1')
         self.assertNotIn('fcc=', ch['live_url'])
+        code, status = self.get_json('/api/status')
+        self.assertEqual(status['schedule']['iptv'], '02:15 / 14:30')
+        self.assertEqual(status['schedule']['logo'], '02:16 / 14:31')
 
         # 敏感项留空保持原值
         code, data = self.post_json('/api/config', {'config': {'USER_TOKEN': ''}}, headers)
@@ -283,10 +290,12 @@ class ServerApiTest(unittest.TestCase):
         restore = {
             'LAN_SERVER': '192.168.1.10', 'BOFANG_SERVER': '192.168.1.20',
             'LIVE_PORT': '5140', 'FCC_ENABLED': '1',
+            'UPDATE_TIMES': '01:00,13:00',
         }
         code, data = self.post_json('/api/config', {'config': restore}, headers)
         self.assertEqual(code, 200, data)
         self.assertEqual(data['values']['FCC_ENABLED'], '1')
+        self.assertEqual(data['values']['UPDATE_TIMES'], '01:00,13:00')
 
     def test_config_bootstrap_without_token(self):
         old_token = os.environ.get('ADMIN_TOKEN', '')

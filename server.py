@@ -85,6 +85,8 @@ CONFIG_FIELDS = [
      'hint': '替换抓包 RTSP 地址中的服务器 IP'},
     {'group': '网络与播放', 'key': 'FCC_ENABLED', 'label': 'FCC 快速换台', 'type': 'bool',
      'hint': '开启后直播 / 回看地址附加 FCC 快速换台参数'},
+    {'group': '定时任务', 'key': 'UPDATE_TIMES', 'label': '自动更新时间 UPDATE_TIMES',
+     'hint': '每天执行时间，多个用英文逗号分隔，如 01:00,13:00；Logo 在每次后 1 分钟下载'},
     {'group': '管理', 'key': 'ADMIN_TOKEN', 'label': '管理令牌 ADMIN_TOKEN', 'secret': True,
      'hint': '刷新、日志、分组保存需要；留空保持不变；首次保存请填写'},
     {'group': '河北联通鉴权', 'key': 'IPTV_SERVER', 'label': 'IPTV_SERVER',
@@ -103,6 +105,52 @@ CONFIG_FIELDS = [
 EDITABLE_CONFIG_KEYS = tuple(field['key'] for field in CONFIG_FIELDS)
 SECRET_CONFIG_KEYS = {field['key'] for field in CONFIG_FIELDS if field.get('secret')}
 PORT_CONFIG_RANGES = {'LIVE_PORT': (1, 65535), 'REPLAY_PORT': (1, 65535)}
+DEFAULT_UPDATE_TIMES = '01:00,13:00'
+MAX_UPDATE_TIMES = 24
+
+
+def normalize_update_times(value):
+    """规范化 UPDATE_TIMES，返回 (逗号分隔的排序时间去重字符串, 错误信息)。"""
+    raw = (value or '').replace('，', ',')
+    parts = [part.strip() for part in raw.split(',') if part.strip()]
+    if not parts:
+        return None, 'UPDATE_TIMES 至少需要一个时间（HH:MM），如 01:00,13:00'
+    result = []
+    for part in parts:
+        match = re.fullmatch(r'(\d{1,2}):(\d{2})', part)
+        if not match:
+            return None, '更新时间格式应为 HH:MM：%s' % part
+        hour, minute = int(match.group(1)), int(match.group(2))
+        if not (0 <= hour <= 23 and 0 <= minute <= 59):
+            return None, '更新时间超出范围：%s' % part
+        result.append('%02d:%02d' % (hour, minute))
+    result = sorted(set(result))
+    if len(result) > MAX_UPDATE_TIMES:
+        return None, '更新时间不能超过 %d 个' % MAX_UPDATE_TIMES
+    return ','.join(result), ''
+
+
+def update_times(env_value=None):
+    raw = env_value if env_value is not None else os.getenv('UPDATE_TIMES', DEFAULT_UPDATE_TIMES)
+    normalized, err = normalize_update_times(raw)
+    if err:
+        normalized, _ = normalize_update_times(DEFAULT_UPDATE_TIMES)
+    return normalized.split(',')
+
+
+def shift_hhmm(hhmm, minutes=1):
+    hour, minute = [int(x) for x in hhmm.split(':')]
+    total = (hour * 60 + minute + minutes) % 1440
+    return '%02d:%02d' % (total // 60, total % 60)
+
+
+def logo_times(times):
+    return sorted(set(shift_hhmm(item) for item in times))
+
+
+def schedule_summary():
+    times = update_times()
+    return {'iptv': ' / '.join(times), 'logo': ' / '.join(logo_times(times))}
 
 LOCK_FILES = {
     'iptv': os.getenv('HEIPTV_IPTV_LOCK', '/tmp/heiptv-iptv.lock'),
@@ -331,7 +379,7 @@ def read_status():
     status['admin_token_set'] = bool(admin_token())
     status['auth_required'] = True
     status['schedule_enabled'] = schedule_enabled()
-    status['schedule'] = {'iptv': '01:00 / 13:00', 'logo': '01:01 / 13:01'}
+    status['schedule'] = schedule_summary()
     status['server_time'] = datetime.now(TZ8).strftime('%Y-%m-%d %H:%M:%S')
     status['web_port'] = options.get('web_port')
     status['base_url'] = subscriptions.web_base(options)
@@ -420,6 +468,11 @@ def validate_config_updates(updates):
             lo, hi = PORT_CONFIG_RANGES[key]
             if not value.isdigit() or not (lo <= int(value) <= hi):
                 return None, '%s 必须是 %d-%d 的整数' % (key, lo, hi)
+        elif key == 'UPDATE_TIMES':
+            normalized, err = normalize_update_times(value)
+            if err:
+                return None, err
+            value = normalized
         else:
             if value and not re.fullmatch(r"[^\s#\"'\\]+", value):
                 return None, '%s 不能包含空白、引号、反斜杠或 #' % key
@@ -569,9 +622,6 @@ def schedule_enabled():
 
 
 class Scheduler(threading.Thread):
-    SLOTS = (('iptv', '01:00'), ('iptv', '13:00'),
-             ('logo', '01:01'), ('logo', '13:01'))
-
     def __init__(self):
         super().__init__(name='heiptv-scheduler', daemon=True)
         self.stop_event = threading.Event()
@@ -597,8 +647,12 @@ class Scheduler(threading.Thread):
             now = datetime.now()
             date = now.strftime('%Y-%m-%d')
             hm = now.strftime('%H:%M')
+            # 每次循环重新读取 UPDATE_TIMES：页面保存后无需重启即可生效
+            times = update_times()
+            slots = [('iptv', slot) for slot in times]
+            slots.extend(('logo', slot) for slot in logo_times(times))
             fired = {key for key in fired if key[0] == date}
-            for kind, slot in self.SLOTS:
+            for kind, slot in slots:
                 key = (date, slot, kind)
                 if hm == slot and key not in fired:
                     fired.add(key)

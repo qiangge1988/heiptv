@@ -46,13 +46,11 @@ install -d -m 0755 \
   "$APP_DIR" \
   "$APP_DIR/config" \
   "$APP_DIR/output" \
-  "$APP_DIR/output/lighttpd" \
-  "$APP_DIR/output/lighttpd/root" \
   "$APP_DIR/logs" \
   "$APP_DIR/deploy" \
   "$APP_DIR/deploy/native"
 chmod 0755 "$APP_DIR" "$APP_DIR/deploy" "$APP_DIR/deploy/native" "$APP_DIR/logs"
-chmod 0755 "$APP_DIR/config" "$APP_DIR/output" "$APP_DIR/output/lighttpd" "$APP_DIR/output/lighttpd/root"
+chmod 0755 "$APP_DIR/config" "$APP_DIR/output"
 
 log "创建 Python 虚拟环境"
 # 必须用系统 Python 创建 venv；root 的 PATH 里若有 pyenv 等解释器，
@@ -87,12 +85,19 @@ else
   cp "$SOURCE_DIR/.env.example" "$ENV_FILE"
   log "已从 .env.example 创建 .env，请填写 IPTV 鉴权参数"
 fi
+# 旧版的 output/lighttpd/root 已精简为直接使用 output/：迁移旧产物并改写 .env 路径
+if [ -d "$APP_DIR/output/lighttpd/root" ]; then
+  log "迁移旧输出目录 output/lighttpd/root -> output/"
+  cp -a "$APP_DIR/output/lighttpd/root/." "$APP_DIR/output/" 2>/dev/null || true
+  rm -rf "$APP_DIR/output/lighttpd"
+fi
 sed -i \
-  -e "s#/app/output/lighttpd/root#${APP_DIR}/output/lighttpd/root#g" \
-  -e "s#/app/output/lighttps/root#${APP_DIR}/output/lighttpd/root#g" \
+  -e "s#/app/output/lighttpd/root#${APP_DIR}/output#g" \
+  -e "s#/app/output/lighttps/root#${APP_DIR}/output#g" \
+  -e "s#${APP_DIR}/output/lighttpd/root#${APP_DIR}/output#g" \
   "$ENV_FILE"
-grep -q '^WEB_PATH=' "$ENV_FILE" || echo "WEB_PATH=${APP_DIR}/output/lighttpd/root/" >> "$ENV_FILE"
-grep -q '^LOGO_PATH=' "$ENV_FILE" || echo "LOGO_PATH=${APP_DIR}/output/lighttpd/root/logo/" >> "$ENV_FILE"
+grep -q '^WEB_PATH=' "$ENV_FILE" || echo "WEB_PATH=${APP_DIR}/output/" >> "$ENV_FILE"
+grep -q '^LOGO_PATH=' "$ENV_FILE" || echo "LOGO_PATH=${APP_DIR}/output/logo/" >> "$ENV_FILE"
 if ! grep -q '^WEB_PORT=' "$ENV_FILE"; then
   echo "WEB_PORT=18123" >> "$ENV_FILE"
 fi

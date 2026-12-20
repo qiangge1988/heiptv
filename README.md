@@ -12,7 +12,7 @@
 
 - **静态服务**：`/ui/*` 新前端、旧页面（`sources.html`、`playlists.html`、`channels/`、`logo/`）、M3U / EPG / JSON 文件；
 - **JSON API**：`/api/status`、`/api/channels`、`/api/programs`、`/api/layout`、`/api/subscriptions` 等；
-- **进程内调度**：每天 01:00 / 13:00 执行 `iptv.py`，01:01 / 13:01 执行 `getlogo.py`；
+- **进程内调度**：按 `UPDATE_TIMES`（默认每天 01:00 / 13:00）执行 `iptv.py`，每次更新后 1 分钟执行 `getlogo.py`；时间可在「设置 → 参数设置」修改；
 - **FongMi 按天节目单**：`/epg/<频道ID>/<YYYY-MM-DD>.json`。
 
 不再需要 lighttpd、supervisord、admin.py、starttask.py。播放仍由局域网内的 [rtp2httpd](https://github.com/stackia/rtp2httpd) 承担（组播转单播、RTSP 回看、FCC），本服务只做抓取、生成、页面与管理接口。
@@ -118,7 +118,7 @@ bash tools/build_fpk.sh
 - 运行时只需要系统 `python3`（3.8+）；`requests`、`python-dotenv` 会被 `pip install --target` 打进 `app/server/vendor/`（需要构建机可联网或通过 `FPK_VENDOR_DIR` 复用已有 vendor 目录）
 - 在飞牛应用中心选择“手动安装” `.fpk`，安装向导填写服务端口（默认 18123）
 - 安装后编辑应用配置目录（fnOS 注入的 `TRIM_PKGETC`）下的 `.env` 填写抓包参数（安装时会自动生成 `.env` 模板）；服务日志在 `TRIM_PKGVAR/logs/`，可在网页设置页查看
-- 应用启动时由 `cmd/main` 启动单个 `server.py` 进程（`HEIPTV_CONFIG_DIR=TRIM_PKGETC`、`WEB_PATH=TRIM_PKGVAR/output/lighttpd/root/` 等由启动脚本注入）；播放仍由局域网内的 rtp2httpd 负责
+- 应用启动时由 `cmd/main` 启动单个 `server.py` 进程（`HEIPTV_CONFIG_DIR=TRIM_PKGETC`、`WEB_PATH=TRIM_PKGVAR/output/` 等由启动脚本注入）；播放仍由局域网内的 rtp2httpd 负责
 - 需 fnOS 1.1.3100 或更新版本；FPK 的安装向导、桌面入口、升级/卸载需在真机验证
 - 不支持 `rtspproxy.py`（监听 554 需要特权）；如需要请在外部单独部署
 
@@ -161,7 +161,7 @@ bash tools/build_fpk.sh
 
 不需要 SSH 编辑 `.env`，可在网页「设置 → 参数设置」直接修改并保存：
 
-- **可修改项**：`LAN_SERVER`、`BOFANG_SERVER`、`NET_SERVER`、`LIVE_PORT`、`REPLAY_PORT`、`RTSP_SERVER_IP`、`FCC_ENABLED`，以及河北联通鉴权参数（`IPTV_SERVER`、`USER_ID`、`AUTHENTICATOR`、`USER_TOKEN`、`STB_ID`、`MAC`、`STB_VERSION`、`AREA_ID`、`USER_TOKEN_SERVICE`、`TEMP_KEY`、`STB_ID_SHORT`）和 `ADMIN_TOKEN`
+- **可修改项**：`LAN_SERVER`、`BOFANG_SERVER`、`NET_SERVER`、`LIVE_PORT`、`REPLAY_PORT`、`RTSP_SERVER_IP`、`FCC_ENABLED`、`UPDATE_TIMES`（每天自动更新时间，多个用逗号分隔，如 `01:00,13:00`；Logo 自动延后 1 分钟），以及河北联通鉴权参数（`IPTV_SERVER`、`USER_ID`、`AUTHENTICATOR`、`USER_TOKEN`、`STB_ID`、`MAC`、`STB_VERSION`、`AREA_ID`、`USER_TOKEN_SERVICE`、`TEMP_KEY`、`STB_ID_SHORT`）和 `ADMIN_TOKEN`
 - **保存位置**：配置目录的 `.env`（Docker：`config/.env`；原生：`/opt/heiptv/config/.env`；FPK：`TRIM_PKGETC/.env`）。保留原有注释与其他键，原子写回
 - **立即生效**：保存后更新当前进程环境，抓取子进程、订阅地址、API 与设置在下次请求/刷新时使用新值，无需重启
 - **敏感项**：鉴权参数和 `ADMIN_TOKEN` 只显示“已设置 / 未设置”，提交后不回显；留空表示保持原值
@@ -252,8 +252,9 @@ bash tools/build_fpk.sh
 | `REPLAY_PORT` | 回看端口，默认 554 |
 | `FCC_ENABLED` | 是否附加 FCC 快速换台参数，默认 `1` |
 | `ADMIN_TOKEN` | 管理令牌，刷新/日志/分组保存需要；留空禁用写操作 |
-| `WEB_PATH` | Web 根目录（默认 `/app/output/lighttpd/root/`，名称保留兼容旧配置） |
-| `LOGO_PATH` | Logo 目录（默认 `WEB_PATH/logo/`） |
+| `WEB_PATH` | 输出 / Web 根目录（默认 `/app/output/`，直接就是 output 目录） |
+| `UPDATE_TIMES` | 每天自动更新时间，`HH:MM` 用英文逗号分隔，默认 `01:00,13:00`；Logo 在每次后 1 分钟执行 |
+| `LOGO_PATH` | Logo 目录（默认 `WEB_PATH/logo/`，即 `output/logo/`） |
 | `HEIPTV_SCHEDULE_ENABLED` | 是否启用进程内定时任务（默认启用；FPK 由应用配置开关） |
 | `HEIPTV_INITIAL_REFRESH` | 启动时刷新策略：`auto`（无快照才抓，默认）/ `always` / `0` |
 
@@ -312,10 +313,10 @@ heiptv/
 └── docs/                # 方案文档与旧截图
 ```
 
-`output/lighttpd/root/` 目录名保留自旧版（虽然不再使用 lighttpd），以兼容已有 `.env` 的 `WEB_PATH`。产物目录结构：
+输出目录直接作为 Web 根目录（不再有 `lighttpd/root` 子目录）：Docker 为 `/app/output/`，原生为 `/opt/heiptv/output/`，FPK 为 `TRIM_PKGVAR/output/`。产物目录结构：
 
 ```text
-output/lighttpd/root/
+output/
 ├── index.html（旧首页，服务拦截 / 时返回新前端；旧页面仍保留）
 ├── sources.html / playlists.html / channels/ / logo/
 ├── LanLive.m3u / LanReplay.m3u / Replay.m3u / Ku9.m3u / NetLive.m3u / NetReplay.m3u / iptv.m3u
@@ -324,16 +325,19 @@ output/lighttpd/root/
 ├── fongmi.json / tvbox.json / channels.json / programs.json
 ├── PL.xml / PL.xml.gz
 ├── epg/{频道ID}/{YYYY-MM-DD}.json
-└── status.json
-output/.cache/snapshot.json     # 频道/节目快照与渲染状态（不在 Web 根目录）
-output/.staging/                # 发布暂存
-output/.backup/                 # 最近 3 次备份
+├── status.json
+├── .cache/snapshot.json        # 频道/节目快照与渲染状态（隐藏目录，静态路由拒绝访问）
+├── .staging/                    # 发布暂存
+└── .backup/                     # 最近 3 次备份
 ```
+
+> 升级旧配置时：把 `.env` 的 `WEB_PATH` 改为 `.../output/`、`LOGO_PATH` 改为 `.../output/logo/`；原生安装脚本会自动把 `output/lighttpd/root` 下的产物迁移到 `output/` 并改写 `.env`。
 
 ## 定时任务
 
-- 频道 / 节目单：每天 **01:00**、**13:00**
-- Logo：每天 **01:01**、**13:01**
+- 频道 / 节目单：按 `UPDATE_TIMES` 执行，默认每天 **01:00**、**13:00**
+- Logo：在每个更新时间后 **1 分钟**执行（默认 01:01 / 13:01）
+- 修改方式：网页「设置 → 参数设置 → 自动更新时间 UPDATE_TIMES」保存后立即生效；或改 `.env` 后重启
 - 首次启动且 `snapshot.json` 不存在时自动抓取一次（设置 `HEIPTV_INITIAL_REFRESH=0` 关闭）
 - 文件锁：`/tmp/heiptv-iptv.lock`、`/tmp/heiptv-logo.lock`（与手动刷新共用）
 

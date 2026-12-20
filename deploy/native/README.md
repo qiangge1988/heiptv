@@ -1,6 +1,6 @@
 # HEIPTV 原生部署（systemd，不使用 Docker）
 
-使用 **Python venv + systemd 单一服务** 运行 HEIPTV：`server.py` 一个进程同时提供 Web 页面、JSON API 与进程内定时任务（每天 01:00 / 13:00 抓取频道与节目单，01:01 / 13:01 下载 Logo）。不再需要 lighttpd、supervisord、`admin.py`、`starttask.py` 和 systemd timer。
+使用 **Python venv + systemd 单一服务** 运行 HEIPTV：`server.py` 一个进程同时提供 Web 页面、JSON API 与进程内定时任务（默认每天 01:00 / 13:00 抓取频道与节目单，01:01 / 13:01 下载 Logo；时间可在网页「设置 → 参数设置 → UPDATE_TIMES」修改）。不再需要 lighttpd、supervisord、`admin.py`、`starttask.py` 和 systemd timer。
 
 ## 适用环境
 
@@ -17,7 +17,7 @@
 /opt/heiptv/
 ├── venv/                    # requests / python-dotenv
 ├── config/                  # 脚本 + .env + layout.json + www/（新前端）
-├── output/lighttpd/root/    # Web 根目录与产物（目录名保留兼容旧配置）
+├── output/                  # 输出目录，同时就是 Web 根目录
 ├── logs/                    # 服务、抓取、手动刷新日志
 └── deploy/native/           # install.sh 与 unit 模板
 ```
@@ -35,7 +35,7 @@ sudo bash deploy/native/install.sh
 2. 创建 `heiptv` 服务用户与目录；
 3. 创建 venv 并安装 `requests`、`python-dotenv`；
 4. 复制核心脚本（`iptv.py`、`getlogo.py`、`server.py`、`grouping.py`、`subscriptions.py`、`heiptv_env.py`、`extract_auth.py`、`rtspproxy.py`）到 `/opt/heiptv/config/`，复制 `web/` 到 `/opt/heiptv/config/www/`；
-5. 准备 `/opt/heiptv/config/.env`（已有则先备份；自动把 `/app/output/...` 改为 `/opt/heiptv/output/...`）；
+5. 准备 `/opt/heiptv/config/.env`（已有则先备份；自动把路径改为 `/opt/heiptv/output/` 与 `output/logo/`，并把旧的 `output/lighttpd/root` 产物迁移到 `output/`）；
 6. 生成并启用 `heiptv-server.service`（可选 `heiptv-rtspproxy.service`），停用并移除旧的 `heiptv-admin` / `heiptv-lighttpd` / `heiptv-iptv.timer` / `heiptv-logo.timer`。
 
 安装后编辑配置：

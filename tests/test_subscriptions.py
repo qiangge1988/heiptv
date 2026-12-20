@@ -80,8 +80,8 @@ class SnapshotTest(unittest.TestCase):
 class PublishTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.output = os.path.join(self.tmp.name, 'output')
-        self.web = os.path.join(self.output, 'lighttpd', 'root')
+        self.web = os.path.join(self.tmp.name, 'output')
+        self.output = self.web
         os.makedirs(self.web)
         channeldata, playlistdata = legacy_fixture()
         self.snapshot = subscriptions.build_snapshot(channeldata, playlistdata)
@@ -151,7 +151,7 @@ class PublishTest(unittest.TestCase):
     def test_backup_created_on_second_render(self):
         self.assertTrue(self.render()['ok'])
         self.assertTrue(self.render()['ok'])
-        backup_root = os.path.join(self.output, '.backup')
+        backup_root = os.path.join(self.web, '.backup')
         backups = os.listdir(backup_root)
         self.assertTrue(backups)
         # 备份里应有上一版 Smart.m3u

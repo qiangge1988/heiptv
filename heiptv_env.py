@@ -2,19 +2,21 @@
 # -*- coding: utf-8 -*-
 """HEIPTV 运行路径解析（标准库）。
 
-兼容三种运行形态：
-  - Docker      ：/app/config、/app/output/lighttpd/root
-  - systemd 原生：/opt/heiptv/config、/opt/heiptv/output/lighttpd/root
-  - 飞牛 FPK    ：$TRIM_PKGETC、$TRIM_PKGVAR/output/lighttpd/root、$TRIM_APPDEST
+输出目录直接作为 Web 根目录（不再有 lighttpd 子目录）：
+  - Docker      ：/app/config、/app/output/
+  - systemd 原生：/opt/heiptv/config、/opt/heiptv/output/
+  - 飞牛 FPK    ：$TRIM_PKGETC、$TRIM_PKGVAR/output/、$TRIM_APPDEST
 
 可覆盖的环境变量：
   HEIPTV_CONFIG_DIR  配置目录（.env、layout.json）
   HEIPTV_ENV_FILE    指定 .env 文件
-  HEIPTV_DATA_DIR    数据目录（默认由 WEB_PATH 上推两级，或 $TRIM_PKGVAR/output）
-  WEB_PATH           Web 根目录
+  WEB_PATH           输出 / Web 根目录（默认见 default_web_path）
   LOGO_PATH          Logo 目录（默认 WEB_PATH/logo）
   HEIPTV_LOG_DIR     日志目录（默认当前工作目录）
   HEIPTV_UI_DIR      新前端静态资源目录（默认 script_dir/www 或 script_dir/web）
+
+内部状态（.cache / .staging / .backup）放在输出目录下的隐藏子目录里，
+服务端静态路由会拒绝以 . 开头的路径，不会对外暴露。
 """
 
 import os
@@ -23,8 +25,11 @@ _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
 def _clean_path(path):
-    # 兼容旧配置里 lighttps 的拼写错误
-    return (path or '').replace('/lighttps/', '/lighttpd/')
+    return (path or '').strip()
+
+
+def _with_sep(path):
+    return path if path.endswith(os.sep) else path + os.sep
 
 
 def config_dir():
@@ -45,16 +50,13 @@ def env_file():
 
 
 def default_web_path():
-    env_web = _clean_path((os.environ.get('WEB_PATH') or '').strip())
+    env_web = _clean_path(os.environ.get('WEB_PATH') or '')
     if env_web:
-        return env_web if env_web.endswith(os.sep) else env_web + os.sep
+        return _with_sep(env_web)
     trim_var = (os.environ.get('TRIM_PKGVAR') or '').strip()
     if trim_var:
-        return os.path.join(trim_var, 'output', 'lighttpd', 'root') + os.sep
-    data = (os.environ.get('HEIPTV_DATA_DIR') or '').strip()
-    if data:
-        return os.path.join(data, 'output', 'lighttpd', 'root') + os.sep
-    return '/app/output/lighttpd/root/'
+        return _with_sep(os.path.join(trim_var, 'output'))
+    return _with_sep('/app/output')
 
 
 def web_path():
@@ -62,23 +64,8 @@ def web_path():
 
 
 def output_dir(web_path_value=None):
-    """产物根目录（Web 根目录的上级两级，或 HEIPTV_DATA_DIR）。"""
-    # 显式传入 web 根目录时按它上推，避免测试/多实例时被环境变量串台
-    if web_path_value:
-        wp = _clean_path(web_path_value).rstrip('/\\')
-        parent = os.path.dirname(os.path.dirname(wp))
-        if parent:
-            return parent
-    data = (os.environ.get('HEIPTV_DATA_DIR') or '').strip()
-    if data:
-        return data
-    wp = _clean_path(default_web_path()).rstrip('/\\')
-    # /app/output/lighttpd/root -> /app/output
-    parent = os.path.dirname(os.path.dirname(wp))
-    if parent:
-        return parent
-    trim_var = (os.environ.get('TRIM_PKGVAR') or '').strip()
-    return os.path.join(trim_var, 'output') if trim_var else '/app/output'
+    """输出目录 = Web 根目录（直接就是 output）。"""
+    return _clean_path(web_path_value or default_web_path()).rstrip('/\\')
 
 
 def cache_dir(web_path_value=None):
@@ -94,10 +81,10 @@ def backup_dir(web_path_value=None):
 
 
 def logo_path(web_path_value=None):
-    value = _clean_path((os.environ.get('LOGO_PATH') or '').strip())
+    value = _clean_path(os.environ.get('LOGO_PATH') or '')
     if value:
-        return value if value.endswith(os.sep) else value + os.sep
-    return os.path.join((web_path_value or default_web_path()).rstrip('/\\'), 'logo') + os.sep
+        return _with_sep(value)
+    return _with_sep(os.path.join(output_dir(web_path_value), 'logo'))
 
 
 def layout_path():

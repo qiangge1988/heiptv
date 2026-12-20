@@ -522,9 +522,10 @@
     ).join('');
     const busy = !!(s.refresh_in_progress || running.iptv || running.logo);
     $('#refreshBtn').disabled = busy;
+    const sch = s.schedule || {};
     $('#refreshHint').textContent = busy
       ? '后台任务运行中…完成后会自动刷新状态。'
-      : `定时任务：频道 01:00 / 13:00，Logo 01:01 / 13:01（${s.schedule_enabled === false ? '调度已关闭' : '已启用'}）。`;
+      : `定时任务：频道 ${sch.iptv || '01:00 / 13:00'}，Logo ${sch.logo || '01:01 / 13:01'}（${s.schedule_enabled === false ? '调度已关闭' : '已启用'}）；可在「参数设置」修改自动更新时间。`;
   }
 
   function pollRefresh() {

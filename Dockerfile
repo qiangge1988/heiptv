@@ -30,7 +30,7 @@ COPY web/ /app/www/
 ENV HEIPTV_UI_DIR=/app/www
 ENV HEIPTV_LOG_DIR=/app/logs
 
-RUN mkdir -p /app/logs /app/config /app/output/lighttpd/root
+RUN mkdir -p /app/logs /app/config /app/output
 
 EXPOSE 18123
 
