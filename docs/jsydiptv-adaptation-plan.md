@@ -1,0 +1,304 @@
+# 参考 jsydiptv 的 HEIPTV 改造方案
+
+- 状态：草案，待评审
+- 日期：2026-12-20
+- 分支：`feat/jsydiptv-adapt`
+- 参考项目：[justinguo7777/jsydiptv](https://github.com/justinguo7777/jsydiptv) v1.7.4（MIT License）
+
+## 1. 背景与目标
+
+heiptv 目前已经稳定运行「河北联通抓取 → rtp2httpd 组播/回看 → FCC 快速换台 → 静态 Web 页面」这一套链路。参考项目 jsydiptv 面向江苏移动和飞牛 fnOS，它把同一类问题做得更产品化：三套频道分组并存（智能 / 原版 / 自定义）、按播放器分发的多格式订阅、动态 JSON API + 独立前端页面、自定义分组编辑器、生成校验与回滚。
+
+本方案的目标是**借鉴 jsydiptv 的产品与工程做法，改造 heiptv 的“频道组织 → 订阅产物 → Web 呈现”这一层**，同时保持三条底线不动：
+
+1. 数据抓取仍是河北联通 EPG JSP 鉴权流程（`USER_ID`、`AUTHENTICATOR`、STB 参数等）；
+2. 播放传输仍由 rtp2httpd 负责（IGMP 组播转单播、RTSP 回看、FCC），FCC 参数逻辑不变；
+3. 现有订阅地址、旧文件名、Docker / 原生两套部署方式保持兼容，升级后旧客户不停播。
+
+改造后希望达到的效果：
+
+- 三套分组方案并存：**默认**（现有规则，旧文件不变）、**智能**（按内容重新分类）、**自定义**（用户自己决定分组、顺序、隐藏）；
+- 订阅产物按「分组方案 × 播放器」统一生成，新增 FongMi 配置、TVBox 配置、Kodi 占位符清单、按天 EPG JSON；
+- Web 界面从“iptv.py 里拼静态 HTML 模板”改为“静态前端 + JSON API”，提供观看、订阅、自定义分组三个页面；
+- 保存自定义分组后可以离线快速重渲染订阅，不必重新抓取上游；
+- 每次生成先校验再替换，失败时保留上一版有效文件。
+
+## 2. 两个项目对比
+
+| 维度 | heiptv 现状 | jsydiptv 做法 | 本方案 |
+|------|-------------|---------------|--------|
+| 上游 | 河北联通 EPG JSP，需鉴权 | 江苏移动 OTT 接口，免鉴权 | 保持不动 |
+| 播放传输 | rtp2httpd（IGMP / RTSP / FCC） | 内置 `/stream` 代理 + hls.js | 保持不动，不引入代理和 hls.js |
+| 分组 | `get_group_title()` 按台号区间 + 名称写死一套 | 智能 / 上游原版 / 自定义三套 | 默认 / 智能 / 自定义三套 |
+| 自定义分组 | 无 | `layout.json`，规则 + 显式归组 + 隐藏 + 排序，带校验 | 借鉴并适配规则类型 |
+| 订阅产物 | 7 个 M3U（各一个 `generate_*` 函数）+ `PL.xml(.gz)` | 按方案 × 占位符语法批量产出，含 FongMi / TVBox / Kodi / 按天 EPG | 统一为“方案 × 配置”生成器 |
+| Web 形态 | `iptv.py` 里 `string.Template` 拼静态页 + lighttpd + `admin.py` 少量接口 | 单个 Python 服务：静态前端 + JSON API + 调度 + 代理 | 静态前端 + `admin.py` 扩展 API，lighttpd 继续做静态服务 |
+| 播放器页面 | iframe 内嵌 rtp2httpd `/player` | 页面内 hls.js 播放、可切画质 | 继续用 rtp2httpd 播放器；新增节目单/收藏/最近/筛选 |
+| 节目单 | `PL.xml(.gz)` 6 天 | XMLTV + FongMi 按天 JSON + 节目查询 API | XMLTV 不变，新增按天 JSON 与 `programs.json` |
+| 生成可靠性 | 单文件原子写，无校验与回滚 | 暂存 → 校验 → 发布 → 保留旧代 | 暂存 → 校验 → 备份 → 原子替换 |
+| 配置 | `.env`，页面只读 | `config.json` 页面可改 | `.env` 保持只读；仅 `layout.json` 可写 |
+| 部署 | Docker Compose / systemd 原生 | 飞牛 FPK 应用包 | 不引入 FPK 打包 |
+
+## 3. 明确不引入的部分
+
+- **江苏移动抓取代码**：`HOSTS`、`ABILITY_BASE`、`EPG_BASE`、`assort`、`SCAN_RANGE` 自动发现、SA 鉴权等全部不适用，不移植。
+- **`/stream` 媒体代理与 hls.js 网页播放**：该代理只适用于 HTTP/HLS 上游（江苏移动 CDN），heiptv 的直播源是 `rtp://` 组播（经 rtp2httpd 转 HTTP）和 `rtsp://` 回看，无法走 HLS 代理；且开放代理有安全风险。浏览器播放继续用 rtp2httpd 的 `/player`。
+- **`media_probe.py` 媒体探测**：组播/RTSP 源探测成本高且依赖 rtp2httpd，4K 标记先用频道名/台号规则，不做实测分辨率探测。
+- **fnOS FPK 打包、桌面图标、安装向导**。
+- **可写的系统配置 UI**：`.env` 包含鉴权参数，继续只读；只开放 `layout.json` 的编辑。
+
+## 4. 目标架构
+
+```text
+                     ┌───────────────────────── iptv.py（定时 / 手动任务）─────────────────────────┐
+ 河北联通 EPG ──鉴权──► 抓取频道 + 6 天节目单 ──► 标准化快照（频道 / 节目 / 时间戳）
+                                                             │
+                                                             ├──► 分组引擎 grouping.py
+                                                             │      ├─ default：现有 get_group_title 规则
+                                                             │      ├─ smart：智能内容分类
+                                                             │      └─ mine：config/layout.json
+                                                             │
+                                                             ▼
+                                                  订阅生成器（方案 × 播放器配置）
+                                                             │
+                                                             ▼
+                      output/lighttpd/root/  ◄── 校验 → 备份 → 原子替换
+                      ├─ 旧文件：LanLive / LanReplay / Replay / NetLive / NetReplay / Ku9 / iptv
+                      ├─ 新文件：Smart*.m3u / Mine*.m3u / Kodi.m3u
+                      ├─ fongmi.json / tvbox.json / epg/{id}/{date}.json
+                      └─ channels.json / programs.json（供 API，不含鉴权参数）
+                                                             ▲
+  浏览器 ──► lighttpd ──静态──► web 前端（观看 / 订阅 / 设置）
+                      └─/api/──► admin.py（状态、频道/节目查询、分组预览与保存、立即刷新、日志）
+                                                             │
+  播放器 ──► rtp2httpd（不变）──► IGMP 组播 / RTSP 回看 / FCC
+```
+
+## 5. 详细设计
+
+### 5.1 分组方案
+
+三套方案用统一标识：`default`、`smart`、`mine`。
+
+**default（默认）**：完全沿用现有 `get_group_title()`（台号区间 + 名称修正），现有 7 个 M3U 文件继续使用这套分组，输出内容保持不变。这是“向后兼容基线”。
+
+**smart（智能）**：参考 jsydiptv `GROUP_ORDER` 的内容分类，口径改为河北联通。每个频道只归入一个组，顺序固定，4K 置顶：
+
+| 顺序 | 分组 | 判定依据（初稿，阶段 1 按真实频道清单校准） |
+|------|------|----------------------------------------------|
+| 1 | 超高清4K | 名称含 `4K` / `超高清` / `UHD`，或默认分组 = `超高清4K` |
+| 2 | 央视 | 名称匹配 `CCTV` / `央视` / `中央`，或默认分组 = `央视台` |
+| 3 | 卫视 | 默认分组 = `全国卫视`，或名称以 `卫视` 结尾 |
+| 4 | 河北 | 默认分组 = `河北省台` |
+| 5 | 地方 | 默认分组 = `河北市级台` / `县级台` |
+| 6 | 影视 | 名称含 影视 / 剧场 / 电影 / 电视剧 等 |
+| 7 | 少儿 | 名称含 少儿 / 卡通 / 动画 / 优漫 / 卡酷 等 |
+| 8 | 体育 | 名称含 体育 / 足球 / 篮球 / 竞技 等 |
+| 9 | 生活纪录 | 名称含 纪实 / 纪录 / 生活 / 健康 / 科教 / 农业 等 |
+| 10 | 音乐戏曲 | 名称含 音乐 / 戏曲 / 梨园 / 广播 等 |
+| 11 | 购物 | 默认分组 = `购物台`，或名称含 购物 / 优购物 / 家有 等 |
+| 12 | 其他 | 以上都未命中（含慢直播、香港台、数字节目等，后续可按需从“其他”拆出） |
+
+实现方式：分类规则集中在 `grouping.py` 的常量表里（名称正则 → 分组、默认分组 → 分组），便于对照真实频道表调整；不写死在模板或生成函数中。
+
+**mine（自定义）**：配置目录新增 `layout.json`（与 `.env` 同级，不对外可访问）。Schema 借鉴 jsydiptv 并适配 heiptv：
+
+```json
+{
+  "version": 1,
+  "seeded_from": "default",
+  "groups": [
+    {
+      "id": "g1",
+      "title": "央视",
+      "multi": false,
+      "rules": [{ "type": "default_group", "value": "央视台" }],
+      "order": []
+    },
+    {
+      "id": "g2",
+      "title": "我的收藏台",
+      "rules": [{ "type": "match", "field": "name", "op": "contains", "value": "CCTV-5" }]
+    }
+  ],
+  "placements": { "5": ["g2"] },
+  "hide": [],
+  "order": [],
+  "renumber": false
+}
+```
+
+规则类型（相对 jsydiptv 的调整）：
+
+| type | 字段 | 说明 |
+|------|------|------|
+| `channel` | `id`（`UserChannelID`） | 指定某个频道 |
+| `default_group` | `value`（现有默认分组名） | 替代 jsydiptv 的 `orig_group`：属于当前默认分组 X 的频道。运营商调整台号导致默认分组变化时，规则自动跟随 |
+| `match` | `field`: `name` / `num`；`op`: `contains` / `equals` / `regex`；`value` | 按频道名或台号匹配 |
+| `flag` | `flag`: `has_catchup` / `has_fcc` / `name_4k` | 按能力或名称标记匹配 |
+
+语义与优先级：
+
+1. `groups[].rules` 自动归组；`placements[频道号] = [组 id, ...]` 显式覆盖自动归组，允许一个频道进入多个组；
+2. `hide` 中的规则命中的频道不输出；
+3. 组内 `order` 数组用于手动排序（置顶的频道在前，其余按台号）；组顺序即 `groups` 数组顺序；
+4. 未命中任何规则的频道归入末尾只读分组 `其他`（id `:other`），不可编辑、不可隐藏整组；
+5. `renumber=false` 时 `tvg-id` / `tvg-chno` 继续用 `UserChannelID`；设为 `true` 时按输出顺序重排 `tvg-chno`（`tvg-id` 不变）；
+6. 校验与上限参照 jsydiptv：最多 50 个组、标题 ≤ 24 字、规则 ≤ 500 条、频道引用 ≤ 4096 项、`layout.json` ≤ 256 KB；`id` 仅字母数字下划线短横线；正则必须可编译；`placements` 只能引用已存在组或 `:other`；
+7. 首次运行（没有 `layout.json`）时自动用默认分组生成种子文件，之后永不覆盖；编辑器提供“恢复默认种子”。
+
+### 5.2 订阅产物设计
+
+两个维度：**分组方案**（default / smart / mine）× **播放器配置**（占位符语法、主地址类型）。回看占位符沿用已验证的两种写法：
+
+- AP 通用（酷9 / FongMi / APTV / DIYP / TVBox）：`${(b)yyyyMMddHHmmss}` 与 `${(e)yyyyMMddHHmmss}`（现有 `Ku9.m3u`、`LanReplay.m3u` 已是这种）；
+- Kodi（pvr.iptvsimple）：`${start:YmdHMS}` 与 `${end:YmdHMS}`。
+
+文件矩阵：
+
+| 用途 | 默认 default（旧文件不变） | 智能 smart | 自定义 mine | 说明 |
+|------|---------------------------|-----------|-------------|------|
+| 通用直播+回看（AP/酷9/FongMi/DIYP） | `Ku9.m3u` | `Smart.m3u` | `Mine.m3u` | HTTP 直播（rtp2httpd `/udp/` + FCC）+ RTSP `catchup-source` |
+| Kodi 专用 | `Kodi.m3u`（新增） | `Smart_kodi.m3u` | `Mine_kodi.m3u` | 与上一行相同，占位符换成 Kodi 语法 |
+| rtp2httpd 回看清单 | `LanReplay.m3u` | `SmartReplay.m3u` | `MineReplay.m3u` | RTSP 主地址 + `catchup-source`，供 rtp2httpd `external-m3u` 节目单回看 |
+| rtp2httpd 纯直播清单 | `LanLive.m3u` | `SmartLive.m3u` | `MineLive.m3u` | HTTP `/udp/` + FCC，无回看 |
+| 组播源 | `iptv.m3u` | — | — | 仅默认方案需要 |
+| 普通 append 回看 / 外网版本 | `Replay.m3u` / `NetLive.m3u` / `NetReplay.m3u` | 暂不新增 | 暂不新增 | 需要时再用同一生成器加配置项扩展 |
+
+说明：
+
+- 新文件统一放 Web 根目录扁平命名（与现有习惯一致，便于手输地址）；加 `Smart` / `Mine` 前缀区分方案。
+- 回看 URL 中 `playseek=${(b)yyyyMMddHHmmss}-${(e)yyyyMMddHHmmss}` 仍通过 rtp2httpd 的 `/rtsp/...` 或播放器直接处理 RTSP `catchup-source`，与现有 `Ku9.m3u` 规则完全一致。
+- 频道台号顺序：`group-title` 按方案分组；组内顺序按分组规则或 `layout.order`；酷9 不认 `tvg-chno`、按 M3U 顺序排台，因此自定义排序直接体现为文件内顺序。
+- 新文件地址的主机名沿用 `LAN_SERVER` / `WEB_PORT`；外网版本属于后续扩展。
+
+**聚合配置与节目单（新增）**：
+
+| 文件 | 内容 |
+|------|------|
+| `fongmi.json` | FongMi 配置：`lives` 同时列出「智能分组」`Smart.m3u`、「自定义分组」`Mine.m3u`、「默认分组」`Ku9.m3u`，`epg` 指向按天 JSON `http://LAN_SERVER:WEB_PORT/epg/{id}/{date}.json` |
+| `tvbox.json` | TVBox 配置：`lives` 指向三个方案的主清单，`epg` / `epg_url` 指向 `http://LAN_SERVER:WEB_PORT/PL.xml.gz` |
+| `epg/{UserChannelID}/{YYYY-MM-DD}.json` | FongMi 按天节目单：`{"date":"YYYY-MM-DD","epg_data":[{"start":"HH:MM","end":"HH:MM","title":"..."}]}`，时间按 Asia/Shanghai；查不到返回空数组而不是 404 |
+| `PL.xml` / `PL.xml.gz` | 继续作为 XMLTV 主产物 |
+| `channels.json` | 供前端 API：每个频道的 id、名称、台号、默认分组、logo、直播/回看可用性、FCC、是否 4K 标记（不含任何鉴权参数） |
+| `programs.json` | 供前端 API 与按天 JSON 生成：按频道 id 索引的节目列表（时间戳统一用 epoch 秒，展示时转 Asia/Shanghai） |
+
+> 关于 Kodi：Kodi 的回看占位符语法与 AP 不同是确定的；但 Kodi IPTV Simple 经 rtp2httpd/RTSP 做回看能否正常播放，需要在实机验证。如果验证不通，`Kodi*.m3u` 只提供直播，或在文档中注明。
+
+### 5.3 生成流水线与可靠性
+
+借鉴 jsydiptv 的 `validate_generation`、原子发布、EPG 覆盖保护和旧版本保留，落地为：
+
+1. **采集与渲染分离**：`iptv.py` 每次运行分为两步：
+   - 抓取：鉴权、拉频道列表、拉节目单、补 logo（现有 `getlogo.py` 不变）；
+   - 渲染：把标准化后的频道与节目写成快照 `output/.cache/snapshot.json`（位于 Web 根目录之外），再由生成器从快照生成所有方案的文件。
+2. **离线重渲染**：`admin.py` 保存 `layout.json` 后只需调用渲染步骤（不访问上游），几秒内更新 `Mine*.m3u`、`fongmi.json`、`tvbox.json` 和 `channels.json`；抓取失败时也能用旧快照重新渲染。
+3. **暂存与校验**：新文件先写入 `output/.staging/<时间戳>/`（与目标同盘），校验通过后再发布：
+   - 核心文件存在且非空；
+   - M3U 以 `#EXTM3U` 开头、`#EXTINF` 与地址行成对、频道数 > 0，且与 `channels.json` 数量一致；
+   - XMLTV 与 `programs.json` 可解析，频道集合覆盖频道清单；
+   - 节目条数不少于上一版的 50%（防上游偶发空数据把节目单清空）；
+   - JSON 文件均可解析。
+4. **备份与替换**：校验通过后，先把当前正式文件复制到 `output/.backup/<上一时间戳>/`（只保留最近 2~3 份），再逐文件 `os.replace` 原子替换；任何一步校验失败则**不动正式文件**，`status.json` 记录失败原因。
+5. 继续使用现有 `/tmp/heiptv-*.lock` 文件锁，保证定时任务、手动刷新、分组保存三者串行。
+
+### 5.4 API 设计（扩展 `admin.py`）
+
+`admin.py` 继续只监听 `127.0.0.1:8091`，由 lighttpd 将 `/api/` 反向代理过来；同源访问，不需要放宽 CORS。写操作沿用现有 `ADMIN_TOKEN` 校验。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|------|------|------|------|
+| GET | `/api/status` | 无 | 现有接口；增加各方案文件列表、最近一次生成校验结果 |
+| GET | `/api/config` | 无 | 现有只读配置，敏感字段继续打码 |
+| GET | `/api/logs` | 需要 | 现有接口 |
+| POST | `/api/refresh` | 需要 | 现有接口：顺序执行 `iptv.py`、`getlogo.py` |
+| GET | `/api/channels?scheme=default\|smart\|mine` | 无 | 频道列表：id、名称、台号、分组、logo、回看/FCC 可用、`now`/`next` 节目、4K 标记；`mine` 返回当前 layout 计算出的结果 |
+| GET | `/api/programs?id={UserChannelID}&date=YYYY-MM-DD` | 无 | 某频道某日节目单（读取 `programs.json` 并按 mtime 缓存） |
+| GET | `/api/layout` | 无 | 返回 `layout.json` + 按当前频道数据计算的预览（该功能只读，与 jsydiptv 的 `/api/layout` 一致） |
+| POST | `/api/layout` | 需要 | 校验并保存 `layout.json`；`?preview=1` 时只返回校验与预览结果、不落盘。保存成功后调用离线渲染更新 `Mine*` 产物 |
+| GET | `/api/subscriptions` | 无 | 订阅产物清单：按分组方案、按播放器两种视角的地址、文件名、大小、更新时间 |
+
+实现注意：读取请求体限制大小（≤ 256 KB），非法 JSON / 校验失败返回 4xx 和具体错误字段；不提供编辑 `.env` 的接口。
+
+### 5.5 Web 界面
+
+借鉴 jsydiptv 的信息架构（观看 / 订阅 / 设置 三个顶级页面），前端从 `iptv.py` 的 `string.Template` 中拆出为静态资源（`web/index.html`、`web/app.js`、`web/app.css`，由 lighttpd 直接服务），页面数据全部走 `/api/`。
+
+**观看页（新首页）**
+
+- 左侧分组栏（分组数量、快速筛选）或顶部标签，支持三套方案切换（默认 / 智能 / 自定义）；自定义方案直接反映刚保存的布局；
+- 频道卡片/行：Logo、台号、名称、当前节目与下一节目（来自 `/api/programs`）、4K/可回看徽标；
+- 搜索、筛选（全部 / 收藏 / 最近 / 可回看 / 4K）；收藏与最近记录存浏览器 `localStorage`（同 jsydiptv，不上传服务器）；
+- “播放”沿用现有 rtp2httpd `/player#频道名` iframe 弹窗，右上角保留“新窗口打开”兜底。
+
+**订阅页**
+
+- “按播放器”视角：FongMi、TVBox、Kodi、酷9 / 通用、rtp2httpd，分别给出配置或清单地址与复制按钮；
+- “按分组方案”视角：默认 / 智能 / 自定义三列清单卡片；
+- 保留现有“预览文本、下载原文件、复制地址”能力，合并 `sources.html` 与 `playlists.html` 的职责。
+
+**设置页**
+
+- 任务状态、最近生成时间、校验结果、“立即刷新”、管理令牌输入（只保存在当前会话）、只读配置、最近日志；
+- **自定义分组编辑器**（参考 jsydiptv）：
+  - 分组列表：改名、新建、删除、上移/下移；
+  - 全部频道列表：搜索，点击频道旁“分组”弹窗勾选一个或多个组（`placements`），支持“恢复自动”、“隐藏”；
+  - 具体分组内：上移/下移（电脑端可拖动）调整 `order`；
+  - 保存前可“预览”（调用 `POST /api/layout?preview=1`），保存并应用后提示对已订阅播放器手动刷新；
+  - “恢复默认种子”。
+
+**旧页面处理**：`/channels/`、`/logo/` 保留为只读预览页；`sources.html`、`playlists.html` 合并进新订阅页后旧地址保留跳转或继续生成（待确认，见第 8 节）。
+
+### 5.6 部署与兼容
+
+- 新增共享模块（建议 `grouping.py`，或拆为 `grouping.py` + `subscriptions.py`，只依赖标准库），`iptv.py`、`admin.py` 共同引用。**注意**：README 的复制命令、`deploy/native/install.sh` 中两处文件循环（约第 27、80 行）、Docker 挂载说明都需要把新文件加入；`starttask.py`、`supervisord.conf` 不变。
+- `config/layout.json` 与 `.env` 同目录，放在挂载卷内，升级不丢。
+- `lighttpd.conf` 与 `deploy/native/lighttpd.conf.in`：为 `Smart*.m3u` / `Mine*.m3u` / `Kodi*.m3u` / `fongmi.json` / `tvbox.json` / `epg/` 增加 no-cache 规则；`/api/` 代理已存在无需改动。
+- 旧 URL（`/LanLive.m3u`、`/Ku9.m3u` 等）与旧文件名不变，旧播放器订阅无需修改。
+- `README.md` 更新：新分组方案、订阅矩阵、API、自定义分组使用说明、升级与回滚说明。
+- 代码许可：jsydiptv 为 MIT；本方案以独立实现其思路为主，如直接复用其代码片段，在文件头保留版权与 MIT 许可声明。
+
+## 6. 分阶段实施计划
+
+| 阶段 | 内容 | 主要文件 | 验收标准 | 规模 |
+|------|------|----------|----------|------|
+| 阶段 1 分组引擎 | 标准化频道/节目数据结构；抽出 `grouping.py`（default 原样、smart 分类、mine layout 加载/校验/种子/应用/预览）；快照文件；单元测试 | `grouping.py`（新）、`iptv.py`、`tests/`（新） | 旧 M3U 输出与改造前一致；布局校验覆盖重复组 id、非法正则、未知组引用、超限；smart 分组在真实频道表上人工评审通过 | 中 |
+| 阶段 2 订阅生成与发布 | `subscriptions.py` 统一生成器；生成 `Smart*` / `Mine*` / `Kodi*` / `fongmi.json` / `tvbox.json` / `epg/{id}/{date}.json`；暂存→校验→备份→替换流程；`channels.json` / `programs.json` | `subscriptions.py`（新）、`iptv.py`、`admin.py` | 旧文件不变；新清单在酷9、FongMi、TVBox 实机加载正常；故意注入异常数据时旧文件不被覆盖 | 大 |
+| 阶段 3 API 与前端 | 扩展 `admin.py` 全部接口；拆出静态前端资产；观看页、订阅页、设置页与自定义分组编辑器；lighttpd 缓存头 | `admin.py`、`web/`（新）、`lighttpd.conf`、`deploy/native/lighttpd.conf.in` | 三套方案在观看页切换正确；分组编辑保存后 `Mine*.m3u` 顺序与内容符合预期；无令牌不能保存/刷新；手机宽度可用 | 大 |
+| 阶段 4 收尾 | 部署脚本与文档、迁移/回滚说明、旧页面去留处理、README 截图更新 | `README.md`、`deploy/native/install.sh` 等 | Docker 与原生新装/升级均可运行；旧订阅地址回归通过 | 小 |
+
+阶段 1、2 在不改变现有页面的前提下即可上线验证（新文件是纯增量）；阶段 3 再切换首页和页面形态。
+
+## 7. 风险与应对
+
+| 风险 | 说明 | 应对 |
+|------|------|------|
+| Kodi 回看兼容性 | Kodi 占位符语法与 AP 不同，且经 rtp2httpd/RTSP 回看未实测 | 阶段 2 先实机验证；不通则 Kodi 清单只保留直播并在文档注明 |
+| 播放器缓存 | rtp2httpd `external-m3u`、FongMi/TVBox 均有订阅缓存，更新后不一定立即生效 | 界面提示“在播放器里刷新订阅”；保留 `external-m3u-update-interval` 说明 |
+| 上游频道表变化 | `smart` 映射依赖默认分组和名称；运营商调整台号会影响 `default_group` 规则 | 分类逻辑集中为常量表；编辑器可显式固定（`placements` / `channel` 规则） |
+| 节目单体积 | 6 天全量节目写入 `programs.json` 和按天 JSON 后体积增大 | 按天 JSON 按频道+日期分文件；`programs.json` 只在 `/api/programs` 按需读取并缓存 |
+| 静态/动态并存期 | 阶段 1~2 旧模板页面仍由 `iptv.py` 生成，数据有两份来源 | 新数据文件为增量，旧模板读取的仍是原数据；阶段 3 统一切换后移除旧模板生成 |
+| 部署遗漏新模块 | 部署依赖显式文件复制清单 | 阶段 1 起同步更新 `install.sh`、README；`iptv.py` 内做导入失败提示 |
+| 安全 | 新增写接口与 `layout.json` | 仅监听 127.0.0.1；写操作校验 `ADMIN_TOKEN`；请求体限制；不提供 `.env` 写入 |
+
+## 8. 待确认事项
+
+1. **方案命名**：本方案把现有的规则分组叫“默认”（旧文件、旧链接完全不变），新增“智能”和“自定义”。是否同意？还是希望首页默认展示“智能”或把现有分组改名“原版”？
+2. **架构取舍**：继续用 lighttpd + 扩展 `admin.py`（推荐，改动小、静态资源和大文件交给 lighttpd），还是像 jsydiptv 那样合并为单个 Python HTTP 服务（去掉 lighttpd，部署更简单但改动大）？
+3. **Kodi / FongMi / TVBox 的优先级**：四类新增产物中，是否都需要？其中 Kodi 回看需要实机验证，可以先只做 FongMi + TVBox + 通用 AP 清单。
+4. **自定义分组编辑器范围**：只做 jsydiptv 那种“改名/新建/上下移 + 频道勾选归组/隐藏/排序”，还是还要支持直接编辑 `match` 正则规则？前者覆盖绝大多数需求。
+5. **旧静态页面**：新的观看/订阅页上线后，旧的 `channels/`、`logo/` 预览页保留，`sources.html` / `playlists.html` 是否保留旧地址跳转，还是直接下线？
+6. **智能分组口径**：第 5.1 节的分组顺序和关键词是初稿，阶段 1 需要用真实频道清单逐台确认（尤其“其他”里要拆出哪些二级组）。
+
+## 9. 参考项目对应关系
+
+| jsydiptv 位置/做法 | 本方案对应 |
+|--------------------|-----------|
+| `server.py` `GROUP_ORDER` / `_classify` / `_classify_by_name` | `grouping.py` 的 smart 分类 |
+| `validate_layout` / `load_layout` / `save_layout` / `apply_mine_layout` / `mine_buckets` | `grouping.py` 的 mine 布局（规则类型适配为 `default_group` 等） |
+| `write_outputs` / `write_orig_outputs` / `write_mine_outputs` / `write_fongmi_outputs` | `subscriptions.py` 的方案 × 播放器生成器 |
+| `validate_generation` / `publish` / `_prune_generations` / `_guard_epg_coverage` | 暂存 → 校验 → 备份 → 替换流程 |
+| `_epg_day` + `epg/{uid}/{date}.json` | `/api/programs` + `epg/{id}/{date}.json` |
+| `/api/channels`、`/api/layout`、`/api/status` 等 | `admin.py` 扩展接口 |
+| `www/index.html`、`workspace.js`、`workspace.css` 三页结构 | `web/` 静态前端三页（观看 / 订阅 / 设置） |
+| `layout.json` 编辑器（分组、勾选归组、排序、预览） | 设置页自定义分组编辑器 |
