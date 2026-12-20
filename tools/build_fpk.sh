@@ -17,6 +17,12 @@ FPK="$ROOT/fpk"
 cd "$ROOT"
 
 [ -f "$FPK/manifest" ] || { echo "缺少 fpk/manifest" >&2; exit 1; }
+for required in ICON.PNG ICON_256.PNG ui/config config/privilege config/resource \
+                wizard/install wizard/config cmd/main cmd/install_init cmd/install_callback \
+                cmd/uninstall_init cmd/uninstall_callback cmd/upgrade_init cmd/upgrade_callback \
+                cmd/config_init cmd/config_callback; do
+  [ -e "$FPK/$required" ] || { echo "缺少 fpk/$required（检查是否被 .gitignore 忽略或未提交）" >&2; exit 1; }
+done
 VERSION="$(grep -E '^version=' "$FPK/manifest" | head -n1 | cut -d= -f2 | tr -d '[:space:]')"
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "manifest 版本不符合 X.Y.Z: $VERSION" >&2; exit 1; }
 

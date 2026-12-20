@@ -1,5 +1,5 @@
 .env
-config/
+/config/
 dist/
 *.log
 __pycache__/
@@ -10,3 +10,4 @@ logs/
 deploy/native/lighttpd.conf
 .coze
 AGENTS.md
+.DS_Store
