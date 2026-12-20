@@ -22,6 +22,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections import deque
@@ -39,7 +40,11 @@ import grouping  # noqa: E402
 import subscriptions  # noqa: E402
 
 TZ8 = timezone(timedelta(hours=8))
-ADMIN_TOKEN = (os.getenv('ADMIN_TOKEN') or '').strip()
+
+
+def admin_token():
+    """运行时读取管理令牌（页面保存 ADMIN_TOKEN 后立即生效）。"""
+    return (os.getenv('ADMIN_TOKEN') or '').strip()
 
 # 旧产物 + 新产物中需要展示大小的文件
 STATUS_FILES = (
@@ -63,6 +68,41 @@ SECRET_KEYS = {
     'STB_VERSION', 'AREA_ID', 'USER_TOKEN_SERVICE', 'TEMP_KEY',
     'STB_ID_SHORT', 'ADMIN_TOKEN', 'RTSP_PROXY_TARGET', 'RTSP_PROXY_BAD_TARGET',
 }
+
+# 页面上可直接修改的参数（写入 .env，保存后立即生效；WEB_PORT / 路径等系统项不在此列）
+CONFIG_FIELDS = [
+    {'group': '网络与播放', 'key': 'LAN_SERVER', 'label': '内网服务器地址 LAN_SERVER',
+     'hint': '部署本项目的服务器 IP 或域名（页面链接与 M3U 地址使用）'},
+    {'group': '网络与播放', 'key': 'BOFANG_SERVER', 'label': 'rtp2httpd 地址 BOFANG_SERVER',
+     'hint': '组播转单播与浏览器播放器所在设备 IP'},
+    {'group': '网络与播放', 'key': 'NET_SERVER', 'label': '外网域名 NET_SERVER',
+     'hint': '可选，旧外网清单使用'},
+    {'group': '网络与播放', 'key': 'LIVE_PORT', 'label': '直播端口 LIVE_PORT', 'type': 'port',
+     'hint': 'rtp2httpd 直播端口，默认 5140'},
+    {'group': '网络与播放', 'key': 'REPLAY_PORT', 'label': '回看端口 REPLAY_PORT', 'type': 'port',
+     'hint': '回看端口，默认 554'},
+    {'group': '网络与播放', 'key': 'RTSP_SERVER_IP', 'label': 'RTSP 服务器 IP RTSP_SERVER_IP',
+     'hint': '替换抓包 RTSP 地址中的服务器 IP'},
+    {'group': '网络与播放', 'key': 'FCC_ENABLED', 'label': 'FCC 快速换台', 'type': 'bool',
+     'hint': '开启后直播 / 回看地址附加 FCC 快速换台参数'},
+    {'group': '管理', 'key': 'ADMIN_TOKEN', 'label': '管理令牌 ADMIN_TOKEN', 'secret': True,
+     'hint': '刷新、日志、分组保存需要；留空保持不变；首次保存请填写'},
+    {'group': '河北联通鉴权', 'key': 'IPTV_SERVER', 'label': 'IPTV_SERVER',
+     'hint': '抓包得到的 IPTV 服务器地址，例如 http://10.x.x.x:8080'},
+    {'group': '河北联通鉴权', 'key': 'USER_ID', 'label': 'USER_ID', 'secret': True},
+    {'group': '河北联通鉴权', 'key': 'AUTHENTICATOR', 'label': 'AUTHENTICATOR', 'secret': True},
+    {'group': '河北联通鉴权', 'key': 'USER_TOKEN', 'label': 'USER_TOKEN', 'secret': True},
+    {'group': '河北联通鉴权', 'key': 'STB_ID', 'label': 'STB_ID', 'secret': True},
+    {'group': '河北联通鉴权', 'key': 'MAC', 'label': 'MAC', 'secret': True},
+    {'group': '河北联通鉴权', 'key': 'STB_VERSION', 'label': 'STB_VERSION', 'secret': True},
+    {'group': '河北联通鉴权', 'key': 'AREA_ID', 'label': 'AREA_ID', 'secret': True},
+    {'group': '河北联通鉴权', 'key': 'USER_TOKEN_SERVICE', 'label': 'USER_TOKEN_SERVICE', 'secret': True},
+    {'group': '河北联通鉴权', 'key': 'TEMP_KEY', 'label': 'TEMP_KEY', 'secret': True},
+    {'group': '河北联通鉴权', 'key': 'STB_ID_SHORT', 'label': 'STB_ID_SHORT', 'secret': True},
+]
+EDITABLE_CONFIG_KEYS = tuple(field['key'] for field in CONFIG_FIELDS)
+SECRET_CONFIG_KEYS = {field['key'] for field in CONFIG_FIELDS if field.get('secret')}
+PORT_CONFIG_RANGES = {'LIVE_PORT': (1, 65535), 'REPLAY_PORT': (1, 65535)}
 
 LOCK_FILES = {
     'iptv': os.getenv('HEIPTV_IPTV_LOCK', '/tmp/heiptv-iptv.lock'),
@@ -288,7 +328,7 @@ def read_status():
     options = subscriptions.options_from_env()
     status['running'] = {'iptv': task_running('iptv'), 'logo': task_running('logo')}
     status['refresh_in_progress'] = REFRESH_LOCK.locked()
-    status['admin_token_set'] = bool(ADMIN_TOKEN)
+    status['admin_token_set'] = bool(admin_token())
     status['auth_required'] = True
     status['schedule_enabled'] = schedule_enabled()
     status['schedule'] = {'iptv': '01:00 / 13:00', 'logo': '01:01 / 13:01'}
@@ -327,10 +367,113 @@ def read_config():
             config[key] = '已设置' if value else '未设置'
         else:
             config[key] = value
-    config['ADMIN_TOKEN'] = '已设置' if ADMIN_TOKEN else '未设置'
+    config['ADMIN_TOKEN'] = '已设置' if admin_token() else '未设置'
     config['WEB_PATH'] = web_root()
     config['LOGO_PATH'] = heiptv_env.logo_path(web_root())
     return config
+
+
+def config_form_payload():
+    """给设置页返回可编辑字段、非敏感当前值与敏感项是否已设置。"""
+    values = {}
+    secret_set = {}
+    for field in CONFIG_FIELDS:
+        key = field['key']
+        raw = (os.getenv(key) or '').strip()
+        if field.get('secret'):
+            values[key] = ''
+            secret_set[key] = bool(raw)
+        else:
+            values[key] = raw
+    return {'fields': CONFIG_FIELDS, 'values': values, 'secret_set': secret_set}
+
+
+def validate_config_updates(updates):
+    """校验页面提交的配置更新，返回 (规范化字典, 错误信息)。"""
+    if not isinstance(updates, dict):
+        return None, 'config 必须是对象'
+    clean = {}
+    for key, raw in updates.items():
+        if key not in EDITABLE_CONFIG_KEYS:
+            return None, '不支持修改的配置项：%s' % key
+        if raw is None:
+            continue
+        if isinstance(raw, bool) and key == 'FCC_ENABLED':
+            raw = '1' if raw else '0'
+        if not isinstance(raw, str):
+            return None, '%s 必须是字符串' % key
+        value = raw.strip()
+        secret = key in SECRET_CONFIG_KEYS
+        if secret and value == '':
+            continue  # 敏感项留空表示保持原值
+        if len(value) > 2048:
+            return None, '%s 过长' % key
+        if key == 'FCC_ENABLED':
+            low = value.lower()
+            if low in ('1', 'true', 'yes', 'on'):
+                value = '1'
+            elif low in ('0', 'false', 'no', 'off', ''):
+                value = '0'
+            else:
+                return None, 'FCC_ENABLED 只能是 1 或 0'
+        elif key in PORT_CONFIG_RANGES:
+            lo, hi = PORT_CONFIG_RANGES[key]
+            if not value.isdigit() or not (lo <= int(value) <= hi):
+                return None, '%s 必须是 %d-%d 的整数' % (key, lo, hi)
+        else:
+            if value and not re.fullmatch(r"[^\s#\"'\\]+", value):
+                return None, '%s 不能包含空白、引号、反斜杠或 #' % key
+            if key in ('LAN_SERVER', 'BOFANG_SERVER') and not value:
+                return None, '%s 不能为空' % key
+        clean[key] = value
+    return clean, ''
+
+
+def _env_key_of_line(line):
+    match = re.match(r'^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=', line)
+    return match.group(1) if match else None
+
+
+def update_env_file(path, updates):
+    """更新 .env 中指定键并保留其他内容与注释；同目录临时文件原子替换。"""
+    directory = os.path.dirname(os.path.abspath(path))
+    os.makedirs(directory, exist_ok=True)
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        lines = []
+    mode = 0o644
+    try:
+        mode = os.stat(path).st_mode & 0o777
+    except OSError:
+        pass
+    seen = set()
+    out = []
+    for line in lines:
+        key = _env_key_of_line(line)
+        if key in updates:
+            if key not in seen:
+                out.append('%s=%s' % (key, updates[key]))
+                seen.add(key)
+            continue
+        out.append(line)
+    for key, value in updates.items():
+        if key not in seen:
+            out.append('%s=%s' % (key, value))
+    text = '\n'.join(out) + '\n'
+    fd, tmp_path = tempfile.mkstemp(prefix='.env.', suffix='.tmp', dir=directory)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            f.write(text)
+        os.chmod(tmp_path, mode)
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 def tail_file(path, lines=200):
@@ -816,13 +959,14 @@ class Handler(BaseHTTPRequestHandler):
             self._json(404, {'ok': False, 'error': '文件不存在'}, head=head)
 
     def _check_token(self):
-        if not ADMIN_TOKEN:
+        token = admin_token()
+        if not token:
             return False, '未设置 ADMIN_TOKEN，拒绝执行管理操作'
         supplied = self.headers.get('X-Admin-Token', '')
         authorization = self.headers.get('Authorization', '')
         if authorization.lower().startswith('bearer '):
             supplied = authorization[7:].strip()
-        if supplied and hmac.compare_digest(supplied, ADMIN_TOKEN):
+        if supplied and hmac.compare_digest(supplied, token):
             return True, ''
         return False, '管理令牌错误'
 
@@ -838,6 +982,40 @@ class Handler(BaseHTTPRequestHandler):
             return json.loads(raw.decode('utf-8')), ''
         except (UnicodeDecodeError, ValueError) as exc:
             return None, 'JSON 解析失败：%s' % exc
+
+    def _post_config(self):
+        doc, err = self._read_json_body()
+        if err:
+            self._json(400, {'ok': False, 'error': err})
+            return
+        updates = doc.get('config') if isinstance(doc, dict) and 'config' in doc else doc
+        clean, err = validate_config_updates(updates)
+        if err:
+            self._json(400, {'ok': False, 'error': err})
+            return
+        current = admin_token()
+        if current:
+            ok, message = self._check_token()
+            if not ok:
+                self._json(403, {'ok': False, 'error': message})
+                return
+        elif not clean.get('ADMIN_TOKEN'):
+            self._json(403, {'ok': False, 'error': '当前未设置 ADMIN_TOKEN，首次保存请同时填写“管理令牌”'})
+            return
+        env_path = heiptv_env.env_file()
+        try:
+            update_env_file(env_path, clean)
+        except OSError as exc:
+            self._json(500, {'ok': False, 'error': '写入 .env 失败：%s' % exc})
+            return
+        # 保存后热更新当前进程环境：生成器、配置页、子进程抓取立即使用新值
+        for key, value in clean.items():
+            os.environ[key] = value
+        payload = {'ok': True, 'saved': list(clean.keys()),
+                   'env_file': env_path, 'admin_token_set': bool(admin_token()),
+                   'config': read_config()}
+        payload.update(config_form_payload())
+        self._json(200, payload)
 
     # ---- 分发
     def do_GET(self):
@@ -938,7 +1116,9 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, read_status(), head=head)
             return
         if path == '/api/config':
-            self._json(200, {'config': read_config(), 'admin_token_set': bool(ADMIN_TOKEN)}, head=head)
+            payload = {'config': read_config(), 'admin_token_set': bool(admin_token())}
+            payload.update(config_form_payload())
+            self._json(200, payload, head=head)
             return
         if path == '/api/logs':
             ok, message = self._check_token()
@@ -985,8 +1165,11 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = unquote(parsed.path)
         query = parse_qs(parsed.query, keep_blank_values=True)
-        if path not in ('/api/refresh', '/api/layout'):
+        if path not in ('/api/refresh', '/api/layout', '/api/config'):
             self._json(404, {'ok': False, 'error': '接口不存在'})
+            return
+        if path == '/api/config':
+            self._post_config()
             return
         ok, message = self._check_token()
         if not ok:
@@ -1079,8 +1262,8 @@ def main(argv=None):
         logging.error('监听 %s:%s 失败：%s', args.host, args.port, exc)
         raise SystemExit(1)
 
-    if not ADMIN_TOKEN:
-        logging.warning('ADMIN_TOKEN 未设置：刷新、日志和分组保存接口将拒绝请求')
+    if not admin_token():
+        logging.warning('ADMIN_TOKEN 未设置：刷新、日志和分组保存接口将拒绝请求（可在设置页首次保存时填写）')
     if not args.no_schedule and schedule_enabled():
         Scheduler().start()
 

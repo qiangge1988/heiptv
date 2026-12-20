@@ -3,6 +3,7 @@
 - 状态：**阶段 1–5 已实施**（分支 `heiptv-fn`），待 fnOS 真机验收
 - 日期：2026-12-20
 - 实施落地：`grouping.py`（分组/layout）、`subscriptions.py`（统一订阅/校验发布/备份）、`server.py`（单一 HTTP 服务 + API + 调度，默认端口 18123）、`heiptv_env.py`（Docker/systemd/fnOS 路径）、`web/`（新前端）、`fpk/` + `tools/build_fpk.sh`（飞牛 FPK）；`admin.py`、`starttask.py`、`lighttpd.conf`、`supervisord.conf` 与旧 systemd timer 已移除；`tests/` 24 项通过；Kodi 清单仍为阶段 2b（待实机验证回看兼容）
+- 后续变更（已实施）：设置页支持「参数设置」直接修改 `.env` 可编辑项（`POST /api/config`，写入 `.env` 并热生效，敏感项不回显、留空保持原值；首次无 `ADMIN_TOKEN` 时可在页面同时设置令牌）。此前方案中“`.env` 保持只读、仅 `layout.json` 可写”的约定作废；`WEB_PORT`、`WEB_PATH`、`LOGO_PATH`、`HEIPTV_*` 等系统项仍需改 `.env` 后重启。
 - 分支：`heiptv-fn`（原 `feat/jsydiptv-adapt`，评审后改名）；`main` 保持不动，改造全部在本分支完成
 - 参考项目：[justinguo7777/jsydiptv](https://github.com/justinguo7777/jsydiptv) v1.7.4（MIT License）
 - 评审记录：2026-12-20 第一轮已确认命名、新增产物范围、编辑器范围、旧页面保留；第二轮确认 **Web 架构选方案 B（单一 Python 服务）**、**纳入飞牛 fnOS FPK 应用（阶段 5）**、**默认服务端口 18123（参考 jsydiptv）**

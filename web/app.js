@@ -582,15 +582,101 @@
     }
   }
 
+  function renderConfigForm(data) {
+    const fields = data.fields || [];
+    const values = data.values || {};
+    const secretSet = data.secret_set || {};
+    const groups = [];
+    const byGroup = new Map();
+    fields.forEach((field) => {
+      if (!byGroup.has(field.group)) {
+        byGroup.set(field.group, []);
+        groups.push(field.group);
+      }
+      byGroup.get(field.group).push(field);
+    });
+    $('#configMessage').textContent = '';
+    $('#configBox').innerHTML = groups.map((group) => {
+      const items = byGroup.get(group).map((field) => {
+        const key = field.key;
+        const id = `cfg-${key}`;
+        const secret = !!field.secret;
+        let control = '';
+        if (field.type === 'bool') {
+          const current = String(values[key] ?? '1');
+          const on = !['0', 'false', 'no', 'off', ''].includes(current.toLowerCase());
+          control = `<select id="${id}" data-key="${esc(key)}"><option value="1"${on ? ' selected' : ''}>启用</option><option value="0"${!on ? ' selected' : ''}>停用</option></select>`;
+        } else if (secret) {
+          const isSet = !!secretSet[key];
+          control = `<input id="${id}" type="password" data-key="${esc(key)}" data-secret="1" value="" autocomplete="new-password" placeholder="${isSet ? '已设置，留空保持不变' : '未设置'}">`;
+        } else {
+          const value = values[key] ?? '';
+          const inputMode = field.type === 'port' ? ' inputmode="numeric"' : '';
+          const required = ['LAN_SERVER', 'BOFANG_SERVER'].includes(key) ? ' required' : '';
+          control = `<input id="${id}" type="text" data-key="${esc(key)}" value="${esc(value)}" placeholder="${esc(field.hint || key)}"${inputMode}${required}>`;
+        }
+        const meta = secret
+          ? `<span class="badge ${secretSet[key] ? 'accent' : ''} field-meta">${secretSet[key] ? '已设置' : '未设置'}</span>`
+          : '';
+        return `<div class="field"><label for="${id}">${esc(field.label || key)}${meta}</label>${control}${field.hint ? `<span class="field-hint">${esc(field.hint)}</span>` : ''}</div>`;
+      }).join('');
+      return `<fieldset class="config-group"><legend>${esc(group)}</legend><div class="field-grid">${items}</div></fieldset>`;
+    }).join('') || '<div class="empty">没有可编辑的参数</div>';
+  }
+
   async function loadConfig() {
     try {
       const data = await api('/api/config');
-      const cfg = data.config || {};
-      $('#configBox').innerHTML = Object.entries(cfg).map(([k, v]) =>
-        `<div class="config-row"><span class="k">${esc(k)}</span><span class="v">${esc(v || '—')}</span></div>`
-      ).join('');
+      renderConfigForm(data);
     } catch (e) {
       $('#configBox').innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+    }
+  }
+
+  async function saveConfig(event) {
+    if (event) event.preventDefault();
+    const values = {};
+    $$('#configForm [data-key]').forEach((el) => {
+      const key = el.dataset.key;
+      const value = String(el.value ?? '').trim();
+      if (el.dataset.secret === '1') {
+        if (value !== '') values[key] = value;  // 敏感项留空 = 保持原值
+      } else {
+        values[key] = value;
+      }
+    });
+    const submittedAdmin = values.ADMIN_TOKEN || '';
+    const msg = $('#configMessage');
+    const btn = $('#saveConfigBtn');
+    btn.disabled = true;
+    msg.textContent = '保存中…';
+    msg.style.color = '';
+    try {
+      const opts = { method: 'POST', body: { config: values } };
+      if (state.token) opts.token = true;
+      const res = await api('/api/config', opts);
+      if (submittedAdmin) {
+        state.token = submittedAdmin;
+        writeSS('heiptv.token', state.token);
+        $('#tokenInput').value = state.token;
+      }
+      state.watch = { scheme: null, data: null };
+      state.channelMap = new Map();
+      state.subData = null;
+      renderConfigForm(res);
+      msg.textContent = '已保存并立即生效；如修改了端口，仍请按提示重启服务。';
+      msg.style.color = 'var(--accent)';
+      toast('设置已保存并生效');
+      loadStatus();
+    } catch (e) {
+      let message = e.message;
+      if (e.status === 403 && !state.token && !message.includes('首次保存')) {
+        message = '需要管理令牌：若已设置，请先在“任务状态”里填写管理令牌；首次设置请在下方“管理令牌”填写后保存。';
+      }
+      msg.textContent = message;
+      msg.style.color = 'var(--danger)';
+    } finally {
+      btn.disabled = false;
     }
   }
 
@@ -1101,6 +1187,7 @@
     });
     $('#reloadStatusBtn').addEventListener('click', loadStatus);
     $('#reloadConfigBtn').addEventListener('click', loadConfig);
+    $('#configForm').addEventListener('submit', saveConfig);
     $('#refreshBtn').addEventListener('click', startRefresh);
     $('#loadLogsBtn').addEventListener('click', loadLogs);
 

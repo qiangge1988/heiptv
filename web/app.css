@@ -296,6 +296,17 @@ input::placeholder { color: var(--muted); opacity: 0.75; }
   font-family: var(--mono); font-size: 0.76rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere;
   max-height: 180px; overflow: auto;
 }
+.config-form { display: flex; flex-direction: column; gap: 12px; }
+.config-group { border: 1px solid var(--line); border-radius: 11px; margin: 0; padding: 10px 12px 12px; background: var(--panel-2); min-width: 0; }
+.config-group legend { padding: 0 6px; font-size: 0.82rem; font-weight: 700; color: var(--accent); }
+.field-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px 12px; }
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.field label { font-size: 0.78rem; color: var(--muted); font-weight: 600; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.field input, .field select { width: 100%; font-size: 0.84rem; padding: 6px 9px; background: var(--panel); }
+.field input[data-secret="1"] { font-family: var(--mono); letter-spacing: 0.02em; }
+.field-hint { font-size: 0.73rem; color: var(--muted); line-height: 1.4; overflow-wrap: anywhere; }
+.field-meta { margin-left: auto; font-weight: 500; }
+.config-actions { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); }
 .config-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px 12px; }
 .config-row { display: flex; gap: 8px; padding: 5px 0; border-bottom: 1px dashed var(--line); font-size: 0.8rem; min-width: 0; }
 .config-row .k { color: var(--muted); font-family: var(--mono); flex: none; }

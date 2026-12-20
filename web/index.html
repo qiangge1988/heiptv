@@ -117,9 +117,16 @@
         <div id="logsBox"><div class="empty">输入管理令牌后读取日志</div></div>
       </section>
 
-      <section class="card" id="configCard" aria-label="只读配置">
-        <div class="card-head"><h2>只读配置</h2><button type="button" class="btn small" id="reloadConfigBtn">刷新</button></div>
-        <div id="configBox" class="config-grid"></div>
+      <section class="card" id="configCard" aria-label="参数设置">
+        <div class="card-head"><h2>参数设置</h2><button type="button" class="btn small" id="reloadConfigBtn">重新读取</button></div>
+        <p class="hint">保存后写入配置目录的 <code>.env</code>，并立即对抓取与订阅地址生效；<code>WEB_PORT</code> 等系统项仍需修改 <code>.env</code> 后重启服务。敏感项留空表示保持原值。</p>
+        <form id="configForm" autocomplete="off">
+          <div id="configBox" class="config-form"><div class="empty">加载中…</div></div>
+          <div class="actions config-actions">
+            <button type="submit" class="btn primary" id="saveConfigBtn">保存设置</button>
+            <span class="hint" id="configMessage" role="status"></span>
+          </div>
+        </form>
       </section>
 
       <section class="card layout-card" id="layoutCard" aria-label="自定义分组">

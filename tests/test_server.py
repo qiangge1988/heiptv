@@ -228,6 +228,88 @@ class ServerApiTest(unittest.TestCase):
         code, _data = self.post_json('/api/layout', {'layout': self.layout}, headers)
         self.assertEqual(code, 200)
 
+    def test_config_form_and_update(self):
+        code, data = self.get_json('/api/config')
+        self.assertEqual(code, 200)
+        self.assertTrue(data['fields'])
+        self.assertEqual(data['values']['LAN_SERVER'], '192.168.1.10')
+        self.assertEqual(data['values']['USER_TOKEN'], '')
+        self.assertFalse(data['secret_set']['USER_TOKEN'])
+        self.assertEqual(data['config']['ADMIN_TOKEN'], '已设置')
+
+        code, data = self.post_json('/api/config', {'config': {'LAN_SERVER': '192.168.1.99'}})
+        self.assertEqual(code, 403)
+
+        headers = {'X-Admin-Token': KEY}
+        code, data = self.post_json('/api/config', {'config': {'LIVE_PORT': '99999'}}, headers)
+        self.assertEqual(code, 400)
+        code, data = self.post_json('/api/config', {'config': {'UNKNOWN_KEY': 'x'}}, headers)
+        self.assertEqual(code, 400)
+
+        updates = {
+            'LAN_SERVER': '192.168.1.11',
+            'BOFANG_SERVER': '192.168.1.21',
+            'LIVE_PORT': '5141',
+            'FCC_ENABLED': '0',
+            'USER_TOKEN': 'secret-value',
+            'ADMIN_TOKEN': '',
+        }
+        code, data = self.post_json('/api/config', {'config': updates}, headers)
+        self.assertEqual(code, 200, data)
+        self.assertTrue(data['ok'])
+        self.assertEqual(data['values']['LAN_SERVER'], '192.168.1.11')
+        self.assertEqual(data['values']['LIVE_PORT'], '5141')
+        self.assertEqual(data['values']['FCC_ENABLED'], '0')
+        self.assertEqual(data['values']['USER_TOKEN'], '')
+        self.assertTrue(data['secret_set']['USER_TOKEN'])
+        # 敏感值不回显
+        self.assertNotIn('secret-value', json.dumps(data, ensure_ascii=False))
+        with open(os.path.join(_CONFIG, '.env'), encoding='utf-8') as f:
+            env_text = f.read()
+        self.assertIn('LAN_SERVER=192.168.1.11', env_text)
+        self.assertIn('USER_TOKEN=secret-value', env_text)
+        # 立即热生效：订阅地址使用新的 LAN_SERVER，FCC 关闭
+        code, subs = self.get_json('/api/subscriptions')
+        self.assertEqual(subs['base'], 'http://192.168.1.11:18123')
+        code, chans = self.get_json('/api/channels?scheme=smart')
+        ch = next(c for g in chans['groups'] for c in g['channels'] if c['id'] == '1')
+        self.assertNotIn('fcc=', ch['live_url'])
+
+        # 敏感项留空保持原值
+        code, data = self.post_json('/api/config', {'config': {'USER_TOKEN': ''}}, headers)
+        self.assertEqual(code, 200, data)
+        self.assertTrue(data['secret_set']['USER_TOKEN'])
+        # 恢复，避免影响其他用例
+        restore = {
+            'LAN_SERVER': '192.168.1.10', 'BOFANG_SERVER': '192.168.1.20',
+            'LIVE_PORT': '5140', 'FCC_ENABLED': '1',
+        }
+        code, data = self.post_json('/api/config', {'config': restore}, headers)
+        self.assertEqual(code, 200, data)
+        self.assertEqual(data['values']['FCC_ENABLED'], '1')
+
+    def test_config_bootstrap_without_token(self):
+        old_token = os.environ.get('ADMIN_TOKEN', '')
+        os.environ['ADMIN_TOKEN'] = ''
+        try:
+            code, data = self.post_json('/api/config', {'config': {'NET_SERVER': ''}})
+            self.assertEqual(code, 403)
+            self.assertIn('首次保存', data['error'])
+            code, data = self.post_json('/api/config', {'config': {'ADMIN_TOKEN': 'boot-key'}})
+            self.assertEqual(code, 200, data)
+            self.assertTrue(data['admin_token_set'])
+            code, data = self.post_json('/api/config', {'config': {'LAN_SERVER': '192.168.1.12'}}, {'X-Admin-Token': 'boot-key'})
+            self.assertEqual(code, 200, data)
+            self.assertEqual(data['values']['LAN_SERVER'], '192.168.1.12')
+        finally:
+            os.environ['ADMIN_TOKEN'] = old_token
+            if old_token:
+                code, data = self.post_json(
+                    '/api/config',
+                    {'config': {'LAN_SERVER': '192.168.1.10', 'ADMIN_TOKEN': old_token}},
+                    {'X-Admin-Token': old_token})
+                self.assertEqual(code, 200, data)
+
     def test_auth_protected_endpoints(self):
         code, _data = self.get_json('/api/logs')
         self.assertEqual(code, 403)

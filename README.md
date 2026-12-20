@@ -32,7 +32,7 @@
 - **新版 Web 界面（`/`）**
   - 观看：三套方案切换、搜索、收藏 / 最近 / 可回看 / 4K 筛选、当前/下一节目、节目单、rtp2httpd 播放器弹窗
   - 订阅：按分组方案 / 按播放器两种视图，复制地址、预览文本、下载
-  - 设置：任务状态、管理令牌、日志、只读配置、自定义分组编辑器（改名/新建/删除/上下移、勾选归组、恢复自动、隐藏、组内拖动排序、预览、校验、保存并应用）
+  - 设置：任务状态、管理令牌、日志、**参数设置（页面直接修改 `.env` 并立即生效）**、自定义分组编辑器（改名/新建/删除/上下移、勾选归组、恢复自动、隐藏、组内拖动排序、预览、校验、保存并应用）
 - **可靠发布**：快照与渲染分离；暂存 → 校验 → 备份 → 原子替换；节目单条数异常减少时中止生成保留旧文件；已有 `layout.json` 无效时不覆盖
 - **部署**：Docker Compose、systemd 原生、飞牛 fnOS FPK 三种方式
 
@@ -157,6 +157,18 @@ bash tools/build_fpk.sh
 
 **外网版本**（`NetLive.m3u` / `NetReplay.m3u`）继续保留默认分组，新方案暂不额外生成外网文件。
 
+## 页面修改参数（设置 → 参数设置）
+
+不需要 SSH 编辑 `.env`，可在网页「设置 → 参数设置」直接修改并保存：
+
+- **可修改项**：`LAN_SERVER`、`BOFANG_SERVER`、`NET_SERVER`、`LIVE_PORT`、`REPLAY_PORT`、`RTSP_SERVER_IP`、`FCC_ENABLED`，以及河北联通鉴权参数（`IPTV_SERVER`、`USER_ID`、`AUTHENTICATOR`、`USER_TOKEN`、`STB_ID`、`MAC`、`STB_VERSION`、`AREA_ID`、`USER_TOKEN_SERVICE`、`TEMP_KEY`、`STB_ID_SHORT`）和 `ADMIN_TOKEN`
+- **保存位置**：配置目录的 `.env`（Docker：`config/.env`；原生：`/opt/heiptv/config/.env`；FPK：`TRIM_PKGETC/.env`）。保留原有注释与其他键，原子写回
+- **立即生效**：保存后更新当前进程环境，抓取子进程、订阅地址、API 与设置在下次请求/刷新时使用新值，无需重启
+- **敏感项**：鉴权参数和 `ADMIN_TOKEN` 只显示“已设置 / 未设置”，提交后不回显；留空表示保持原值
+- **首次设置令牌**：如果当前还没有 `ADMIN_TOKEN`，可以在页面填写“管理令牌”后直接保存（首次保存以此作为管理令牌）；保存后页面自动把它记为当前会话令牌，之后所有写操作都需要该令牌
+- **不支持在页面修改的系统项**：`WEB_PORT`、`WEB_PATH`、`LOGO_PATH`、`HEIPTV_*`、`RTSP_PROXY_*`。`WEB_PORT` 修改需直接编辑 `.env`（Docker 还要同步 `docker-compose.yml` 端口映射）并重启服务
+- 校验：端口为 1–65535 整数；`FCC_ENABLED` 归一为 `1` / `0`；值不允许包含空白、引号、反斜杠或 `#`；`LAN_SERVER` 与 `BOFANG_SERVER` 不能为空
+
 ## 自定义分组（layout.json）
 
 - 文件位置：配置目录（Docker 为 `config/layout.json`，原生部署为 `/opt/heiptv/config/layout.json`，FPK 为 `TRIM_PKGETC/layout.json`）
@@ -212,7 +224,8 @@ bash tools/build_fpk.sh
 | 方法 | 路径 | 鉴权 | 说明 |
 |------|------|------|------|
 | GET | `/api/status` | 无 | 任务状态、最近更新时间、快照/文件、渲染校验结果、调度状态 |
-| GET | `/api/config` | 无 | 只读配置（鉴权敏感项只返回“已设置 / 未设置”） |
+| GET | `/api/config` | 无 | 当前配置（敏感项只返回“已设置 / 未设置”）及可编辑字段/非敏感值 |
+| POST | `/api/config` | 需要（或首次无令牌时同时提交 `ADMIN_TOKEN`） | 校验并写入 `.env` 可编辑参数，保存后热生效；敏感项留空保持原值 |
 | GET | `/api/logs?lines=200` | 需要 | 频道任务、Logo 任务、服务日志、手动刷新日志（已脱敏） |
 | POST | `/api/refresh` | 需要 | 立即执行 `iptv.py` + `getlogo.py`（异步，文件锁防并发） |
 | GET | `/api/channels?scheme=default\|smart\|mine` | 无 | 频道列表：分组、Logo、当前/下一节目、回看/FCC/4K 标记、直播地址 |
