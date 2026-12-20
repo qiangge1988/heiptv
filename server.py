@@ -607,7 +607,6 @@ def _api_layout_get():
         'layout_error': err,
         'seeded': seeded,
         'has_file': os.path.isfile(path),
-        'layout_file': path,
         'seed': grouping.seed_layout((snapshot or {}).get('channels') or []),
         'schemes': [{'id': s, 'label': grouping.SCHEME_LABELS[s]} for s in grouping.SCHEMES],
     }
@@ -1025,6 +1024,11 @@ class Handler(BaseHTTPRequestHandler):
             if preview:
                 payload.update(preview)
             self._json(200, payload)
+            return
+
+        # 抓取/发布任务正在运行时不并发写布局产物，避免与后台发布互相覆盖
+        if task_running('iptv'):
+            self._json(409, {'ok': False, 'error': '频道任务正在运行，请稍后再保存布局'})
             return
 
         try:

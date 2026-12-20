@@ -109,7 +109,7 @@ start_app(){
         "$TRIM_PKGVAR/output/lighttpd/root/logo" 2>/dev/null
     if [ ! -f "$TRIM_PKGETC/.env" ] && [ -f "$TRIM_APPDEST/server/.env.example" ]; then
         cp "$TRIM_APPDEST/server/.env.example" "$TRIM_PKGETC/.env" 2>/dev/null && \
-            chmod 600 "$TRIM_PKGETC/.env" 2>/dev/null
+            chmod 644 "$TRIM_PKGETC/.env" 2>/dev/null
         log "已生成 .env 模板"
     fi
 

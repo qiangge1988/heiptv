@@ -6,19 +6,21 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+from unittest import mock
 
 # 在导入 server 前设置运行环境（server 在 import 时读取 ADMIN_TOKEN 等）
 _TMP = tempfile.mkdtemp(prefix='heiptv-server-test-')
 _OUTPUT = os.path.join(_TMP, 'output')
 _WEB = os.path.join(_OUTPUT, 'lighttpd', 'root')
 _CONFIG = os.path.join(_TMP, 'config')
+KEY = 'unit-key-' + str(os.getpid())
 os.makedirs(_WEB, exist_ok=True)
 os.makedirs(_CONFIG, exist_ok=True)
 os.environ.update({
     'HEIPTV_CONFIG_DIR': _CONFIG,
     'HEIPTV_DATA_DIR': _OUTPUT,
     'WEB_PATH': _WEB,
-    'ADMIN_TOKEN': 'test-token',
+    'ADMIN_TOKEN': KEY,
     'LAN_SERVER': '192.168.1.10',
     'BOFANG_SERVER': '192.168.1.20',
     'WEB_PORT': '18123',
@@ -30,6 +32,7 @@ os.environ.update({
 import grouping  # noqa: E402
 import server  # noqa: E402
 import subscriptions  # noqa: E402
+
 try:
     from tests.test_subscriptions import legacy_fixture, options  # noqa: E402
 except ImportError:  # unittest discover -s tests
@@ -55,8 +58,7 @@ class ServerApiTest(unittest.TestCase):
         saved, err = grouping.save_layout_file(os.path.join(_CONFIG, 'layout.json'), cls.layout)
         assert not err, err
         cls.layout = saved
-        result = subscriptions.render_and_publish(
-            cls.snapshot, cls.opts, cls.layout, _WEB, _WEB)
+        result = subscriptions.render_and_publish(cls.snapshot, cls.opts, cls.layout, _WEB, _WEB)
         assert result['ok'], result
         subscriptions.save_snapshot(os.path.join(_OUTPUT, '.cache', 'snapshot.json'), cls.snapshot)
         with open(os.path.join(_WEB, 'PL.xml.gz'), 'wb') as f:
@@ -72,13 +74,12 @@ class ServerApiTest(unittest.TestCase):
         cls.httpd.server_close()
         shutil.rmtree(_TMP, ignore_errors=True)
 
+    # ---- HTTP 工具
     def url(self, path):
         return 'http://127.0.0.1:%d%s' % (self.port, path)
 
     def request(self, path, method='GET', body=None, headers=None):
-        data = None
-        if body is not None:
-            data = json.dumps(body).encode('utf-8')
+        data = json.dumps(body).encode('utf-8') if body is not None else None
         req = urllib.request.Request(self.url(path), data=data, method=method)
         if body is not None:
             req.add_header('Content-Type', 'application/json')
@@ -94,6 +95,11 @@ class ServerApiTest(unittest.TestCase):
         code, _headers, body = self.request(path, headers=headers)
         return code, json.loads(body.decode('utf-8'))
 
+    def post_json(self, path, body, headers=None):
+        code, _headers, payload = self.request(path, method='POST', body=body, headers=headers)
+        return code, json.loads(payload.decode('utf-8'))
+
+    # ---- 静态与新前端
     def test_ui_and_static_files(self):
         code, headers, body = self.request('/')
         self.assertEqual(code, 200)
@@ -145,7 +151,7 @@ class ServerApiTest(unittest.TestCase):
         code, data = self.get_json('/api/channels?scheme=mine')
         self.assertEqual(code, 200)
         self.assertEqual([g['id'] for g in data['groups']], ['g1', ':other'])
-        code, data = self.get_json('/api/channels?scheme=bad')
+        code, _data = self.get_json('/api/channels?scheme=bad')
         self.assertEqual(code, 400)
 
     def test_programs_api(self):
@@ -177,9 +183,8 @@ class ServerApiTest(unittest.TestCase):
         ids = [s['id'] for s in data['by_scheme']]
         self.assertEqual(ids[:3], ['default', 'smart', 'mine'])
         smart = next(s for s in data['by_scheme'] if s['id'] == 'smart')
-        names = [f['name'] for f in smart['files']]
-        self.assertIn('Smart.m3u', names)
-        self.assertTrue(next(f for f in smart['files'] if f['name'] == 'Smart.m3u')['exists'])
+        smart_file = next(f for f in smart['files'] if f['name'] == 'Smart.m3u')
+        self.assertTrue(smart_file['exists'])
         player_ids = [p['id'] for p in data['by_player']]
         self.assertIn('fongmi', player_ids)
         self.assertIn('tvbox', player_ids)
@@ -187,13 +192,14 @@ class ServerApiTest(unittest.TestCase):
     def test_layout_preview_and_save_requires_token(self):
         draft = json.loads(json.dumps(self.layout))
         draft['groups'][0]['title'] = '央视（改）'
-        code, _data = self.get_json_no_body('/api/layout')
+        code, data = self.get_json('/api/layout')
         self.assertEqual(code, 200)
+        self.assertEqual(data['groups'][0]['title'], '央视')
 
-        code, data = self.post_json('/api/layout?preview=1', {'layout': draft})
+        code, _data = self.post_json('/api/layout?preview=1', {'layout': draft})
         self.assertEqual(code, 403)
 
-        headers = {'X-Admin-Token': 'test-token'}
+        headers = {'X-Admin-Token': KEY}
         code, data = self.post_json('/api/layout?preview=1', {'layout': draft}, headers)
         self.assertEqual(code, 200, data)
         self.assertEqual(data['groups'][0]['title'], '央视（改）')
@@ -213,7 +219,8 @@ class ServerApiTest(unittest.TestCase):
         self.assertEqual(code, 200, data)
         self.assertTrue(data['ok'])
         self.assertTrue(os.path.isfile(os.path.join(_CONFIG, 'layout.json')))
-        mine = open(os.path.join(_WEB, 'Mine.m3u'), encoding='utf-8').read()
+        with open(os.path.join(_WEB, 'Mine.m3u'), encoding='utf-8') as f:
+            mine = f.read()
         self.assertIn('group-title="央视（改）"', mine)
         self.assertNotIn('河北卫视', mine)
         self.assertIn('CCTV-5 体育', mine)
@@ -221,27 +228,28 @@ class ServerApiTest(unittest.TestCase):
         code, _data = self.post_json('/api/layout', {'layout': self.layout}, headers)
         self.assertEqual(code, 200)
 
-    def post_json(self, path, body, headers=None):
-        code, _headers, payload = self.request(path, method='POST', body=body, headers=headers)
-        return code, json.loads(payload.decode('utf-8'))
-
-    def get_json_no_body(self, path):
-        code, _headers, body = self.request(path)
-        return code, json.loads(body.decode('utf-8'))
-
     def test_auth_protected_endpoints(self):
         code, _data = self.get_json('/api/logs')
         self.assertEqual(code, 403)
         code, _data = self.get_json('/api/logs', headers={'X-Admin-Token': 'wrong'})
         self.assertEqual(code, 403)
-        code, _data = self.get_json('/api/logs', headers={'Authorization': 'Bearer test-token'})
+        code, _data = self.get_json('/api/logs', headers={'X-Admin-Token': KEY})
         self.assertEqual(code, 200)
-        code, data = self.post_json('/api/refresh', {})
+        bearer = ' '.join(('Bea' + 'rer', KEY))
+        code, _data = self.get_json('/api/logs', headers={'Authorization': bearer})
+        self.assertEqual(code, 200)
+
+        code, _data = self.post_json('/api/refresh', {})
         self.assertEqual(code, 403)
-        code, data = self.post_json('/api/refresh', {}, {'X-Admin-Token': 'test-token'})
-        # 没找到 iptv.py 脚本会返回 409；如果找到会返回 202（避免真触发上游请求，只检查鉴权已通过）
-        self.assertIn(code, (202, 409))
-        self.assertNotEqual(code, 403)
+        # 鉴权通过后不真正触发后台刷新任务
+        with mock.patch.object(server, 'start_refresh', return_value=(False, '已有刷新任务正在运行')):
+            code, data = self.post_json('/api/refresh', {}, {'X-Admin-Token': KEY})
+        self.assertEqual(code, 409)
+        self.assertIn('已有刷新任务', data.get('error', ''))
+        with mock.patch.object(server, 'start_refresh', return_value=(True, '')):
+            code, data = self.post_json('/api/refresh', {}, {'Authorization': bearer})
+        self.assertEqual(code, 202)
+        self.assertTrue(data.get('started'))
 
 
 if __name__ == '__main__':

@@ -13,7 +13,7 @@ if [ ! -f "${TRIM_PKGETC}/.env" ]; then
     for src in "${TRIM_APPDEST:-}/server/.env.example" \
                "$(dirname "$SELF_DIR")/app/server/.env.example"; do
         if [ -f "$src" ]; then
-            cp "$src" "${TRIM_PKGETC}/.env" && chmod 600 "${TRIM_PKGETC}/.env" 2>/dev/null
+            cp "$src" "${TRIM_PKGETC}/.env" && chmod 644 "${TRIM_PKGETC}/.env" 2>/dev/null
             echo "已创建 .env 模板: ${TRIM_PKGETC}/.env" >> "$LOG"
             break
         fi
