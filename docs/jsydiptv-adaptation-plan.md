@@ -1,9 +1,10 @@
 # 参考 jsydiptv 的 HEIPTV 改造方案
 
-- 状态：草案，待评审
+- 状态：草案 v2，部分已评审确认，第 2 条（Web 架构）与飞牛应用待定
 - 日期：2026-12-20
-- 分支：`feat/jsydiptv-adapt`
+- 分支：`heiptv-fn`（原 `feat/jsydiptv-adapt`，评审后改名）
 - 参考项目：[justinguo7777/jsydiptv](https://github.com/justinguo7777/jsydiptv) v1.7.4（MIT License）
+- 评审记录：2026-12-20 第一轮已确认命名、新增产物范围、编辑器范围、旧页面保留（见第 8 节已确认项）；新增播放页评估（5.6）、Web 架构对比（5.7）与飞牛 fnOS 应用可行性（5.8）
 
 ## 1. 背景与目标
 
@@ -159,7 +160,7 @@ heiptv 目前已经稳定运行「河北联通抓取 → rtp2httpd 组播/回看
 | 用途 | 默认 default（旧文件不变） | 智能 smart | 自定义 mine | 说明 |
 |------|---------------------------|-----------|-------------|------|
 | 通用直播+回看（AP/酷9/FongMi/DIYP） | `Ku9.m3u` | `Smart.m3u` | `Mine.m3u` | HTTP 直播（rtp2httpd `/udp/` + FCC）+ RTSP `catchup-source` |
-| Kodi 专用 | `Kodi.m3u`（新增） | `Smart_kodi.m3u` | `Mine_kodi.m3u` | 与上一行相同，占位符换成 Kodi 语法 |
+| Kodi 专用 | `Kodi.m3u`（阶段 2b） | `Smart_kodi.m3u` | `Mine_kodi.m3u` | 与上一行相同，占位符换成 Kodi 语法；**已确认第一版先不做**，实机验证回看兼容后再补 |
 | rtp2httpd 回看清单 | `LanReplay.m3u` | `SmartReplay.m3u` | `MineReplay.m3u` | RTSP 主地址 + `catchup-source`，供 rtp2httpd `external-m3u` 节目单回看 |
 | rtp2httpd 纯直播清单 | `LanLive.m3u` | `SmartLive.m3u` | `MineLive.m3u` | HTTP `/udp/` + FCC，无回看 |
 | 组播源 | `iptv.m3u` | — | — | 仅默认方案需要 |
@@ -183,7 +184,7 @@ heiptv 目前已经稳定运行「河北联通抓取 → rtp2httpd 组播/回看
 | `channels.json` | 供前端 API：每个频道的 id、名称、台号、默认分组、logo、直播/回看可用性、FCC、是否 4K 标记（不含任何鉴权参数） |
 | `programs.json` | 供前端 API 与按天 JSON 生成：按频道 id 索引的节目列表（时间戳统一用 epoch 秒，展示时转 Asia/Shanghai） |
 
-> 关于 Kodi：Kodi 的回看占位符语法与 AP 不同是确定的；但 Kodi IPTV Simple 经 rtp2httpd/RTSP 做回看能否正常播放，需要在实机验证。如果验证不通，`Kodi*.m3u` 只提供直播，或在文档中注明。
+> 关于 Kodi：评审已确认第一版只做 FongMi、TVBox 与通用 AP 清单（`Smart.m3u` / `Mine.m3u` 及上述 rtp2httpd 清单）。Kodi 的回看占位符语法与 AP 不同是确定的，但经 rtp2httpd/RTSP 做回看能否正常播放需实机验证；验证通过后再补 `Kodi*.m3u`（阶段 2b），不通则只提供直播版或放弃。
 
 ### 5.3 生成流水线与可靠性
 
@@ -204,7 +205,7 @@ heiptv 目前已经稳定运行「河北联通抓取 → rtp2httpd 组播/回看
 
 ### 5.4 API 设计（扩展 `admin.py`）
 
-`admin.py` 继续只监听 `127.0.0.1:8091`，由 lighttpd 将 `/api/` 反向代理过来；同源访问，不需要放宽 CORS。写操作沿用现有 `ADMIN_TOKEN` 校验。
+`admin.py` 继续只监听 `127.0.0.1:8091`，由 lighttpd 将 `/api/` 反向代理过来；同源访问，不需要放宽 CORS。写操作沿用现有 `ADMIN_TOKEN` 校验。（若第 5.7 节选方案 B，则这些路由并入单一 Python 服务，不再单独监听 8091，接口语义不变。）
 
 | 方法 | 路径 | 鉴权 | 说明 |
 |------|------|------|------|
@@ -222,38 +223,114 @@ heiptv 目前已经稳定运行「河北联通抓取 → rtp2httpd 组播/回看
 
 ### 5.5 Web 界面
 
-借鉴 jsydiptv 的信息架构（观看 / 订阅 / 设置 三个顶级页面），前端从 `iptv.py` 的 `string.Template` 中拆出为静态资源（`web/index.html`、`web/app.js`、`web/app.css`，由 lighttpd 直接服务），页面数据全部走 `/api/`。
+借鉴 jsydiptv 的信息架构（观看 / 订阅 / 设置 三个顶级页面），前端从 `iptv.py` 的 `string.Template` 中拆出为静态资源（`web/index.html`、`web/app.js`、`web/app.css`，由静态服务直接提供；lighttpd 或单进程服务取决于第 5.7 节的选择），页面数据全部走 `/api/`。
 
 **观看页（新首页）**
 
 - 左侧分组栏（分组数量、快速筛选）或顶部标签，支持三套方案切换（默认 / 智能 / 自定义）；自定义方案直接反映刚保存的布局；
 - 频道卡片/行：Logo、台号、名称、当前节目与下一节目（来自 `/api/programs`）、4K/可回看徽标；
 - 搜索、筛选（全部 / 收藏 / 最近 / 可回看 / 4K）；收藏与最近记录存浏览器 `localStorage`（同 jsydiptv，不上传服务器）；
-- “播放”沿用现有 rtp2httpd `/player#频道名` iframe 弹窗，右上角保留“新窗口打开”兜底。
+- “播放”沿用现有 rtp2httpd `/player#频道名` iframe 弹窗，右上角保留“新窗口打开”兜底；播放页的评估见 5.6。
 
 **订阅页**
 
-- “按播放器”视角：FongMi、TVBox、Kodi、酷9 / 通用、rtp2httpd，分别给出配置或清单地址与复制按钮；
+- “按播放器”视角：FongMi、TVBox、酷9 / 通用、rtp2httpd，分别给出配置或清单地址与复制按钮（Kodi 第一版不做，见 5.2）；
 - “按分组方案”视角：默认 / 智能 / 自定义三列清单卡片；
 - 保留现有“预览文本、下载原文件、复制地址”能力，合并 `sources.html` 与 `playlists.html` 的职责。
 
 **设置页**
 
 - 任务状态、最近生成时间、校验结果、“立即刷新”、管理令牌输入（只保存在当前会话）、只读配置、最近日志；
-- **自定义分组编辑器**（参考 jsydiptv）：
+- **自定义分组编辑器**（参考 jsydiptv，范围已确认）：
   - 分组列表：改名、新建、删除、上移/下移；
   - 全部频道列表：搜索，点击频道旁“分组”弹窗勾选一个或多个组（`placements`），支持“恢复自动”、“隐藏”；
   - 具体分组内：上移/下移（电脑端可拖动）调整 `order`；
   - 保存前可“预览”（调用 `POST /api/layout?preview=1`），保存并应用后提示对已订阅播放器手动刷新；
-  - “恢复默认种子”。
+  - “恢复默认种子”；
+  - **不做**规则编辑器：`match` / `regex` 等高级规则仍可直接手改 `config/layout.json`（见 5.1）。
 
-**旧页面处理**：`/channels/`、`/logo/` 保留为只读预览页；`sources.html`、`playlists.html` 合并进新订阅页后旧地址保留跳转或继续生成（待确认，见第 8 节）。
+**旧页面处理**：评审已确认**先全部保留**（`index.html` 首页之外的 `sources.html`、`playlists.html`、`channels/`、`logo/` 都继续生成、旧地址不跳转），等新观看 / 订阅页运行一段时间、看过实际效果后再决定是否下线或合并。
 
-### 5.6 部署与兼容
+### 5.6 播放页：jsydiptv 的实现与可用性评估
+
+**jsydiptv 是怎么做的**
+
+- 观看页内直接放原生 `<video>`（不是 iframe），页面由三块组成：播放器卡片、频道列表、节目单 + “其他频道正在播出”。
+- 它的直播源本身就是**江苏移动 CDN 的 HTTP HLS**（`.../live1/{code}/{code}/1.m3u8`），历史回看是 `.../lookback/...?...playseek=`，回看地址由 `/api/catchup?uuid=&start=&end=` 现场拼出。
+- 浏览器播放两条路径：支持原生 HLS（`video.canPlayType('application/vnd.apple.mpegurl')`，Safari/iOS）时直接 `video.src`；否则动态加载本地托管（非 CDN）的 `hls.min.js`，用 MSE 播放。原生路径出错会自动回退到 hls.js。
+- 跨域处理：运营商 CDN 的 m3u8 / ts 不带 `Access-Control-Allow-Origin`，前端不直连，清单和分片统一走本地 `/stream?u=<urlencoded>`：
+  - Python 服务端带 `User-Agent: okhttp/3.12.0` 去上游拉流；
+  - m3u8 整份读入（上限 1 MB），把子清单、切片和 `#EXT-X-KEY` / `#EXT-X-MAP` 的 `URI="..."` 改写成 `u=<URL 编码后的绝对地址>`，指回 `/stream`；
+  - TS 分片按 64 KB 分块**边收边发**，透传 `Range` / `Content-Range` / `Accept-Ranges`，`Content-Type` 原样返回（错误改写会造成只出声不出画）；
+  - 白名单：域名解析后的 IP 必须是 223/221/112/120/121 开头或内网段，防止成为开放代理；只接受单段 `bytes=` Range；
+  - 规范缓存 30 分钟，避免反复探测。
+- 规格探测 `/api/spec?u=`：服务端下载首个分片，用 `media_probe.py` 解析分辨率、视频编码、音频编码、码率；页面“播放规格”栏展示；识别到 H.265/HEVC 时提示浏览器可能播不了，并提供同频道其他清晰度档（`alts`，4K 切 1080P）一键降档。
+- 体验细节：15 秒 watchdog 检查 `readyState` / `videoWidth`，超时提示；自动播放被拦时自动静音重试并提示；上一台 / 下一台 / 停止 / 返回直播；节目单按日、可回看项高亮、点击回看；收藏 / 最近 / 搜索 / 筛选 / 分组方案切换；空闲时显示介绍页。
+
+**结论：heiptv 不能直接套用它的播放内核，但可以借鉴播放页交互**
+
+| 部分 | 能否用于 heiptv | 原因 |
+|------|----------------|------|
+| 页面布局与交互（播放器卡片、上一台 / 下一台 / 停止、节目单、收藏 / 最近、规格栏、空闲页） | 可以借鉴 | 用 iframe 包 rtp2httpd `/player` 或新窗口即可实现外壳，不引入 hls.js |
+| `<video>` + hls.js | 不能 | heiptv 直播是 `rtp://` 组播、回看是 `rtsp://`，浏览器既不认组播也不认 RTSP；rtp2httpd 输出的是 HTTP MPEG-TS（`/udp/`、`/rtsp/`），不是 HLS，hls.js 只吃 HLS |
+| `/stream` 代理 | 不能直接移植 | Python 服务端只能代取 HTTP(S)，拉不了 IGMP 组播和 RTSP（等于重造 rtp2httpd）；白名单还是按江苏移动 CDN 网段写死的 |
+| `/api/spec` + `media_probe.py` | 不适用 | 它靠下载 HLS 首片探测；组播 / RTSP 的规格应由 rtp2httpd 侧处理，4K 仍按名称规则 |
+| `/api/catchup` 回看入口 | 需改造并实机验证 | heiptv 回看地址规则是 `{rtsp}?...&playseek=`；在本页点已播节目能否直达 rtp2httpd 播放（`/player` 参数或 `/rtsp/...` 地址）未验证，否则继续引导到 rtp2httpd 播放器自带的节目单回看 |
+
+因此本方案对播放页的处理是：**只借鉴交互，不移植播放内核**。观看页用容器内嵌 rtp2httpd `/player`（与现有弹窗一致），周边补齐频道信息、now/next、我们的节目单、上一台 / 下一台、收藏 / 最近；切换 iframe 频道时重新加载 `player#频道名`，需实机确认 rtp2httpd 对 hash 的处理和 `X-Frame-Options`。头号大屏播放体验仍由 rtp2httpd 自带播放器承担。
+
+可选的远期探索（**不在本次范围**）：页面内嵌 `<video>` + mpegts.js 直接播 rtp2httpd 的 HTTP-TS 流，绕开 iframe。需要解决跨域 CORS（页面在 2000 端口、流在 5140 端口）、H.265 / AC-3 兼容、反向代理，而且与 rtp2httpd 自带播放器功能重叠；不建议第一版做。
+
+### 5.7 Web 服务架构：两种选择（待确认）
+
+| 对比 | 方案 A：lighttpd + `admin.py`（现状延续） | 方案 B：单一 Python HTTP 服务（jsydiptv 做法） |
+|------|--------------------------------------------|---------------------------------------------|
+| 进程 | lighttpd（静态文件 + `/api/` 反代）+ `admin.py`（127.0.0.1:8091）+ `starttask.py` [+ `rtspproxy.py`] | 一个 Python 进程：`ThreadingHTTPServer` 同时提供静态文件、`/api/`、内置调度线程 [+ `rtspproxy.py` 可选] |
+| 部署依赖 | Docker / 原生需安装 lighttpd；systemd 多服务；`lighttpd.conf` 与 `deploy/native/lighttpd.conf.in` 两份配置要同步 | 只需要 Python 3；systemd 单服务 / 飞牛 FPK 单进程；不需要 lighttpd |
+| 静态文件能力 | 成熟：MIME、缓存头、条件请求、大文件、并发都由 lighttpd 处理 | 需要自己写路由、MIME、缓存头、Range / HEAD、路径安全；但本场景只服务 M3U / JSON / HTML / Logo 等小文件（视频流根本不经过它），局域网几十个客户端，Python 线程足够 |
+| 故障隔离 | `admin.py` 重启不影响静态页 | 单进程：Web / API / 调度同生共死，需要统一异常兜底 |
+| 现有改动量 | 小：链路不动，阶段 3 只加 API 和页面 | 中：要吸收 `admin.py`、静态服务、调度；`supervisord.conf`、`lighttpd.conf`、systemd unit、`Dockerfile` 都要改或作废 |
+| 与 jsydiptv / 飞牛 FPK 一致性 | 不一致，FPK 不友好（飞牛不保证有 lighttpd） | 一致，可直接参照 jsydiptv 的 FPK 单进程模式 |
+| 性能 | 更好，但当前用不满 | 足够（流媒体由 rtp2httpd 承担） |
+
+建议：**如果确定要做飞牛 FPK 应用，选 B**（避免阶段 3 先并进 lighttpd、阶段 5 再拆一次）；如果只保留 Docker / 原生部署，选 A 更稳妥。待确认。
+
+### 5.8 飞牛 fnOS 应用可行性（待确认）
+
+**结论：可以做，但需要适配，且最终要在 fnOS 真机验证。** jsydiptv 已给出可直接参照的 FPK 结构和构建脚本（MIT，保留许可声明）。
+
+两种形态：
+
+1. **原生 FPK 应用（推荐，与 jsydiptv 相同）**：在 fnOS 应用中心安装，以应用用户运行 Python 进程。关键文件都能从 jsydiptv 的 `fpk/` 找到对应：
+   - `manifest`（appname、version、service_port、checkport、ctl_stop 等）；
+   - `ICON.PNG` / `ICON_256.PNG`；
+   - `cmd/main`（start / stop / status，fnOS 退出码约定 0/1/3）、`cmd/install_*`、`cmd/uninstall_*`、`cmd/upgrade_*`、`cmd/config_*`；
+   - `wizard/install`（安装向导，至少填服务端口）、`wizard/config`（应用设置表单）；
+   - `config/resource`、`config/privilege`（以应用用户运行）；
+   - `app/ui/config`（注册桌面入口 iframe，端口引用 `${wizard_port}`）、`app/ui/images/`；
+   - `app/server/`（服务代码）、`app/www/`（前端静态资源）；
+   - 打包脚本参照 `tools/build.sh`，产出 `.fpk`（manifest + 图标 + `app.tgz` + cmd/ + config/ + wizard/）。
+2. **Docker Compose 应用**：沿用现有 Dockerfile 套 fnOS 应用外壳/入口，只是为了在应用中心出现；对用户价值不如原生。
+
+需要做的适配（按工作量排序）：
+
+1. **路径**：改用 fnOS 注入的环境变量 `TRIM_APPDEST`（应用目录）、`TRIM_PKGETC`（配置目录）、`TRIM_PKGVAR`（数据/日志目录）；`.env`、`layout.json`、输出 Web 根目录不再写死 `/app`、`/opt/heiptv`，由 `WEB_PATH` / `LOGO_PATH` 指到 `TRIM_PKGVAR` 下。
+2. **Web 架构**：选 5.7 的方案 B——FPK 内没有 lighttpd / supervisord，由一个 Python 服务进程同时做静态 + API + 调度（`starttask.py` 不再常驻，改为进程内线程；`admin.py` 并入）。这也是建议选 B 的主要原因。
+3. **第三方依赖**：当前 `iptv.py` 需要 `requests`、`python-dotenv`，Docker / 原生通过 pip 安装；fnOS 自带 Python 不保证有。两条路：
+   - 把纯 Python 依赖（`requests` 及其依赖 `urllib3` / `idna` / `certifi` / `charset_normalizer`、`python-dotenv`；`schedule` 目前 `starttask.py` 没用到，可不带）随 FPK 打入 `app/server/vendor/`，启动时加 `sys.path`——推荐，不改业务代码；
+   - 或改成标准库 `urllib`——不推荐，改动大。
+4. **端口与权限**：服务端口进向导（建议默认 2000 或 18123 之类 >1024 的端口）；`config/privilege` 以应用用户运行。`rtspproxy.py` 默认监听 554（<1024），原生部署靠 systemd `CAP_NET_BIND_SERVICE` 或 root；**FNOS 应用用户无法直接绑 554**，需要确认 rtspproxy 在河北联通环境是否真的被使用：不需要就在 FPK 中去掉，需要则作为可选外部服务单独部署。
+5. **配置向导**：`.env` 里是抓包得到的鉴权参数（`USER_ID`、`AUTHENTICATOR`、`STB_ID` 等），不适合放进安装向导表单；FPK 只收集端口（可选更新时间），`.env` 仍由用户通过 SSH 编辑 `TRIM_PKGETC/.env` 或运行 `extract_auth.py` 生成，应用说明里写清步骤。
+6. **调度与日志**：进程内定时线程按每天 01:00 / 13:00 触发抓取与 Logo；日志写 `TRIM_PKGVAR/service.log`，供设置页读取。
+7. **播放**：仍由局域网内的 rtp2httpd 完成；fnOS 上的应用只做抓取 / 生成 / 页面，不需要特殊网络权限（除非想把 rtp2httpd 也装到 fnOS 上，那属于 rtp2httpd 的部署问题，不在本方案范围）。
+
+验证边界：FPK 安装向导、桌面图标、应用中心端口检查、卸载/升级都必须在 fnOS 真机（jsydiptv 要求 1.1.3100+）实机验证；当前环境没有 fnOS，只能做结构检查和 Python 层面的测试，不能提前保证“装上即用”。
+
+### 5.9 部署与兼容
 
 - 新增共享模块（建议 `grouping.py`，或拆为 `grouping.py` + `subscriptions.py`，只依赖标准库），`iptv.py`、`admin.py` 共同引用。**注意**：README 的复制命令、`deploy/native/install.sh` 中两处文件循环（约第 27、80 行）、Docker 挂载说明都需要把新文件加入；`starttask.py`、`supervisord.conf` 不变。
 - `config/layout.json` 与 `.env` 同目录，放在挂载卷内，升级不丢。
-- `lighttpd.conf` 与 `deploy/native/lighttpd.conf.in`：为 `Smart*.m3u` / `Mine*.m3u` / `Kodi*.m3u` / `fongmi.json` / `tvbox.json` / `epg/` 增加 no-cache 规则；`/api/` 代理已存在无需改动。
+- `lighttpd.conf` 与 `deploy/native/lighttpd.conf.in`（方案 A 时）：为 `Smart*.m3u` / `Mine*.m3u` / `Kodi*.m3u` / `fongmi.json` / `tvbox.json` / `epg/` 增加 no-cache 规则；`/api/` 代理已存在无需改动。方案 B 时这些缓存头改在 Python 服务里设置。
 - 旧 URL（`/LanLive.m3u`、`/Ku9.m3u` 等）与旧文件名不变，旧播放器订阅无需修改。
 - `README.md` 更新：新分组方案、订阅矩阵、API、自定义分组使用说明、升级与回滚说明。
 - 代码许可：jsydiptv 为 MIT；本方案以独立实现其思路为主，如直接复用其代码片段，在文件头保留版权与 MIT 许可声明。
@@ -263,9 +340,12 @@ heiptv 目前已经稳定运行「河北联通抓取 → rtp2httpd 组播/回看
 | 阶段 | 内容 | 主要文件 | 验收标准 | 规模 |
 |------|------|----------|----------|------|
 | 阶段 1 分组引擎 | 标准化频道/节目数据结构；抽出 `grouping.py`（default 原样、smart 分类、mine layout 加载/校验/种子/应用/预览）；快照文件；单元测试 | `grouping.py`（新）、`iptv.py`、`tests/`（新） | 旧 M3U 输出与改造前一致；布局校验覆盖重复组 id、非法正则、未知组引用、超限；smart 分组在真实频道表上人工评审通过 | 中 |
-| 阶段 2 订阅生成与发布 | `subscriptions.py` 统一生成器；生成 `Smart*` / `Mine*` / `Kodi*` / `fongmi.json` / `tvbox.json` / `epg/{id}/{date}.json`；暂存→校验→备份→替换流程；`channels.json` / `programs.json` | `subscriptions.py`（新）、`iptv.py`、`admin.py` | 旧文件不变；新清单在酷9、FongMi、TVBox 实机加载正常；故意注入异常数据时旧文件不被覆盖 | 大 |
-| 阶段 3 API 与前端 | 扩展 `admin.py` 全部接口；拆出静态前端资产；观看页、订阅页、设置页与自定义分组编辑器；lighttpd 缓存头 | `admin.py`、`web/`（新）、`lighttpd.conf`、`deploy/native/lighttpd.conf.in` | 三套方案在观看页切换正确；分组编辑保存后 `Mine*.m3u` 顺序与内容符合预期；无令牌不能保存/刷新；手机宽度可用 | 大 |
-| 阶段 4 收尾 | 部署脚本与文档、迁移/回滚说明、旧页面去留处理、README 截图更新 | `README.md`、`deploy/native/install.sh` 等 | Docker 与原生新装/升级均可运行；旧订阅地址回归通过 | 小 |
+| 阶段 2 订阅生成与发布 | `subscriptions.py` 统一生成器；生成 `Smart*` / `Mine*`（通用 AP + rtp2httpd 直播/回看）/ `fongmi.json` / `tvbox.json` / `epg/{id}/{date}.json`；暂存→校验→备份→替换流程；`channels.json` / `programs.json`。Kodi 清单列为阶段 2b，实机验证后补 | `subscriptions.py`（新）、`iptv.py`、`admin.py` | 旧文件不变；新清单在酷9、FongMi、TVBox 实机加载正常；故意注入异常数据时旧文件不被覆盖 | 大 |
+| 阶段 3 API 与前端 | 扩展 `admin.py` 全部接口（或按 5.7 选 B 合入单进程服务）；拆出静态前端资产；观看页、订阅页、设置页与自定义分组编辑器（只做勾选归组/隐藏/排序/改名）；旧页面继续保留 | `admin.py`、`web/`（新）、`lighttpd.conf`、`deploy/native/lighttpd.conf.in` | 三套方案在观看页切换正确；分组编辑保存后 `Mine*.m3u` 顺序与内容符合预期；无令牌不能保存/刷新；手机宽度可用；旧页面仍可访问 | 大 |
+| 阶段 4 收尾 | 部署脚本与文档、迁移/回滚说明、README 截图更新；旧页面去留等新页运行后再定 | `README.md`、`deploy/native/install.sh` 等 | Docker 与原生新装/升级均可运行；旧订阅地址回归通过 | 小 |
+| 阶段 5 飞牛 fnOS 应用（可选，待确认） | 参照 jsydiptv 建 `fpk/`（manifest / 图标 / cmd 生命周期 / wizard / config / ui / app）+ FPK 打包脚本；`TRIM_*` 路径适配、纯 Python 依赖 vendor、单进程调度、`.env` 放置与说明；按 5.8 处理 rtspproxy | `fpk/`（新）、`tools/build-fpk.sh`（新）、`web/server.py`（新，若选 B） | fnOS 真机安装 → 桌面入口打开 → 填好 `.env` → 立即更新 → 订阅可用；升级 / 卸载干净 | 中 |
+
+阶段 1、2 在不改变现有页面的前提下即可上线验证（新文件是纯增量）；阶段 3 再切换首页和页面形态。阶段 3 的实现形态取决于第 5.7 节的架构选择：若确定做飞牛应用（阶段 5），直接按方案 B 的单进程服务实现。
 
 阶段 1、2 在不改变现有页面的前提下即可上线验证（新文件是纯增量）；阶段 3 再切换首页和页面形态。
 
@@ -275,20 +355,29 @@ heiptv 目前已经稳定运行「河北联通抓取 → rtp2httpd 组播/回看
 |------|------|------|
 | Kodi 回看兼容性 | Kodi 占位符语法与 AP 不同，且经 rtp2httpd/RTSP 回看未实测 | 阶段 2 先实机验证；不通则 Kodi 清单只保留直播并在文档注明 |
 | 播放器缓存 | rtp2httpd `external-m3u`、FongMi/TVBox 均有订阅缓存，更新后不一定立即生效 | 界面提示“在播放器里刷新订阅”；保留 `external-m3u-update-interval` 说明 |
+| 播放页 iframe 限制 | rtp2httpd 可能返回 `X-Frame-Options` / 外网 HTTPS 页面不能嵌 HTTP；切换 `#频道名` 的 iframe 是否生效未验证 | 保留“新窗口打开”兜底；阶段 3 实机验证 hash 切台，不行则每次重建 iframe |
+| 飞牛 FPK 实机差异 | 没有 fnOS 环境，安装向导、桌面入口、端口检查、应用用户权限只能真机验收；`rtspproxy.py` 554 端口非 root 无法绑定 | 阶段 5 单独真机走安装/升级/卸载；rtspproxy 定位为可选外部服务 |
+| fnOS 缺少第三方依赖 | 现有脚本依赖 `requests` / `python-dotenv` | 纯 Python 依赖 vendor 进 FPK；若不可行则仅支持 Docker 部署 |
 | 上游频道表变化 | `smart` 映射依赖默认分组和名称；运营商调整台号会影响 `default_group` 规则 | 分类逻辑集中为常量表；编辑器可显式固定（`placements` / `channel` 规则） |
 | 节目单体积 | 6 天全量节目写入 `programs.json` 和按天 JSON 后体积增大 | 按天 JSON 按频道+日期分文件；`programs.json` 只在 `/api/programs` 按需读取并缓存 |
 | 静态/动态并存期 | 阶段 1~2 旧模板页面仍由 `iptv.py` 生成，数据有两份来源 | 新数据文件为增量，旧模板读取的仍是原数据；阶段 3 统一切换后移除旧模板生成 |
 | 部署遗漏新模块 | 部署依赖显式文件复制清单 | 阶段 1 起同步更新 `install.sh`、README；`iptv.py` 内做导入失败提示 |
 | 安全 | 新增写接口与 `layout.json` | 仅监听 127.0.0.1；写操作校验 `ADMIN_TOKEN`；请求体限制；不提供 `.env` 写入 |
 
-## 8. 待确认事项
+## 8. 评审结论与待确认事项
 
-1. **方案命名**：本方案把现有的规则分组叫“默认”（旧文件、旧链接完全不变），新增“智能”和“自定义”。是否同意？还是希望首页默认展示“智能”或把现有分组改名“原版”？
-2. **架构取舍**：继续用 lighttpd + 扩展 `admin.py`（推荐，改动小、静态资源和大文件交给 lighttpd），还是像 jsydiptv 那样合并为单个 Python HTTP 服务（去掉 lighttpd，部署更简单但改动大）？
-3. **Kodi / FongMi / TVBox 的优先级**：四类新增产物中，是否都需要？其中 Kodi 回看需要实机验证，可以先只做 FongMi + TVBox + 通用 AP 清单。
-4. **自定义分组编辑器范围**：只做 jsydiptv 那种“改名/新建/上下移 + 频道勾选归组/隐藏/排序”，还是还要支持直接编辑 `match` 正则规则？前者覆盖绝大多数需求。
-5. **旧静态页面**：新的观看/订阅页上线后，旧的 `channels/`、`logo/` 预览页保留，`sources.html` / `playlists.html` 是否保留旧地址跳转，还是直接下线？
-6. **智能分组口径**：第 5.1 节的分组顺序和关键词是初稿，阶段 1 需要用真实频道清单逐台确认（尤其“其他”里要拆出哪些二级组）。
+### 已确认（2026-12-20 第一轮评审）
+
+1. **方案命名**：现有规则分组叫「默认」（旧文件、旧链接完全不变），新增「智能」和「自定义」三套并存。
+2. **新增产物范围**：第一版只做 FongMi（`fongmi.json` + 按天 EPG JSON）、TVBox（`tvbox.json`）和通用 AP 清单（`Smart.m3u` / `Mine.m3u` 及 rtp2httpd 直播 / 回看清单）；Kodi 清单列为阶段 2b，实机验证回看兼容后再补；不新增外网方案清单。
+3. **自定义分组编辑器范围**：只做改名 / 新建 / 删组 / 上下移、频道勾选归组（可多组）/ 恢复自动 / 隐藏、组内排序；不做正则规则表单，高级规则仍手改 `layout.json`。
+4. **旧静态页面**：全部先保留（`sources.html`、`playlists.html`、`channels/`、`logo/`），等新页面运行一段时间看过效果后再决定去留。
+
+### 待确认
+
+5. **Web 架构 A / B**（原第 2 条）：见 5.7 对比。若要做飞牛应用，建议选 B（单一 Python 服务）；否则选 A（lighttpd + `admin.py`）。
+6. **是否把飞牛 fnOS 应用（FPK）纳入方案**：见 5.8 可行性；若要，作为阶段 5 单独排期，并与第 5 条的选择绑定。
+7. **智能分组口径**：第 5.1 节的分组顺序和关键词是初稿，阶段 1 需要用真实频道清单逐台确认（尤其“其他”里要拆出哪些二级组）。
 
 ## 9. 参考项目对应关系
 
@@ -302,3 +391,6 @@ heiptv 目前已经稳定运行「河北联通抓取 → rtp2httpd 组播/回看
 | `/api/channels`、`/api/layout`、`/api/status` 等 | `admin.py` 扩展接口 |
 | `www/index.html`、`workspace.js`、`workspace.css` 三页结构 | `web/` 静态前端三页（观看 / 订阅 / 设置） |
 | `layout.json` 编辑器（分组、勾选归组、排序、预览） | 设置页自定义分组编辑器 |
+| 观看页交互（播放器卡片、上一台/下一台、节目单、收藏/最近） | 观看页 UI，播放内核仍用 rtp2httpd `/player` iframe |
+| `/stream` 代理、`hls.min.js`、`media_probe.py`、`/api/spec` | 不移植（heiptv 源为组播 / RTSP），评估见 5.6 |
+| `fpk/` 目录、`cmd/*`、`wizard/*`、`tools/build.sh` | 阶段 5 飞牛 FPK 应用参照（若纳入） |
