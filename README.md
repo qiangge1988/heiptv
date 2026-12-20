@@ -110,7 +110,7 @@ docker compose up -d
 
 ```bash
 bash tools/build_fpk.sh
-# 产物：dist/heiptv-2.0.0.fpk
+# 产物：dist/heiptv-<version>.fpk
 ```
 
 打包说明：
@@ -128,9 +128,9 @@ bash tools/build_fpk.sh
 
 - 推送到 `heiptv-fn` / `main` 分支，或向它们提交 PR，或手动触发 workflow
 - 每次运行都会在 Actions 的 Artifacts 里上传 `heiptv-fpk`（含 `.fpk` 与 `SHA256SUMS.txt`）
-- 推送 `v*` 标签（例如 `v2.0.0`）时，会自动创建 GitHub Release 并附上 FPK 和校验文件；标签版本必须与 `fpk/manifest` 的 `version=` 一致
+- 推送 `v*` 标签（例如 `v1.2.3`）时，会自动创建 GitHub Release 并附上 FPK 和校验文件；标签版本必须与 `fpk/manifest` 的 `version=` 一致
 
-发布新版本流程：修改 `fpk/manifest` 的 `version` → 提交并推送 → `git tag v2.0.0 && git push origin v2.0.0`。
+发布新版本流程：修改 `fpk/manifest` 的 `version` → 提交并推送 → `git tag vX.Y.Z && git push origin vX.Y.Z`。
 
 ## 订阅产物
 
