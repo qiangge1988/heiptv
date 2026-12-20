@@ -122,6 +122,16 @@ bash tools/build_fpk.sh
 - 需 fnOS 1.1.3100 或更新版本；FPK 的安装向导、桌面入口、升级/卸载需在真机验证
 - 不支持 `rtspproxy.py`（监听 554 需要特权）；如需要请在外部单独部署
 
+### GitHub Actions 自动构建
+
+`.github/workflows/build-fpk.yml` 会在以下时机自动跑单元测试并打包 FPK：
+
+- 推送到 `heiptv-fn` / `main` 分支，或向它们提交 PR，或手动触发 workflow
+- 每次运行都会在 Actions 的 Artifacts 里上传 `heiptv-fpk`（含 `.fpk` 与 `SHA256SUMS.txt`）
+- 推送 `v*` 标签（例如 `v2.0.0`）时，会自动创建 GitHub Release 并附上 FPK 和校验文件；标签版本必须与 `fpk/manifest` 的 `version=` 一致
+
+发布新版本流程：修改 `fpk/manifest` 的 `version` → 提交并推送 → `git tag v2.0.0 && git push origin v2.0.0`。
+
 ## 订阅产物
 
 | 文件 | 说明 |

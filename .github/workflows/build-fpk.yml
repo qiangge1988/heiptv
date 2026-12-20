@@ -1,0 +1,79 @@
+name: Build fnOS FPK
+
+on:
+  push:
+    branches:
+      - heiptv-fn
+      - main
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - heiptv-fn
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: fpk-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-fpk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run unit tests
+        run: |
+          python3 -m pip install --quiet python-dotenv requests
+          python3 -m unittest discover -s tests -v
+
+      - name: Build FPK
+        run: |
+          bash tools/build_fpk.sh
+          FPK=$(ls dist/heiptv-*.fpk | head -n1)
+          sha256sum "$FPK" > dist/SHA256SUMS.txt
+          ls -lh dist/
+
+      - name: Verify tag matches manifest version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          VER=$(grep -E '^version=' fpk/manifest | head -n1 | cut -d= -f2 | tr -d '[:space:]')
+          if [ "v${VER}" != "${GITHUB_REF_NAME}" ]; then
+            echo "tag ${GITHUB_REF_NAME} 与 fpk/manifest 的 version=${VER} 不一致" >&2
+            exit 1
+          fi
+
+      - name: Upload FPK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: heiptv-fpk
+          path: |
+            dist/heiptv-*.fpk
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          FPK=$(ls dist/heiptv-*.fpk | head -n1)
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" "$FPK" dist/SHA256SUMS.txt --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" "$FPK" dist/SHA256SUMS.txt \
+              --generate-notes --title "HEIPTV ${GITHUB_REF_NAME}"
+          fi
